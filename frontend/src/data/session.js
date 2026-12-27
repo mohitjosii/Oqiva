@@ -19,7 +19,10 @@ export const session = reactive({
 export async function boot() {
 	session.error = null
 	try {
-		const data = await api("boot.get_boot")
+		let data = await api("boot.get_boot")
+		// Two tabs opened at once on a first visit: one may be answered before it can see the workspace
+		// the other has just made. Asking again shows it.
+		if (!data.workspaces.length) data = await api("boot.get_boot")
 		session.user = data.user
 		session.workspaces = data.workspaces
 		session.personalWorkspace = data.personal_workspace

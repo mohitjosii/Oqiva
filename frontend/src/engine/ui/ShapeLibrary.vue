@@ -163,8 +163,7 @@ watch(
 	() => state.value.libraryOpen,
 	(open) => {
 		if (open) {
-			state.value.commentsOpen = false // they share the left edge
-			state.value.outlineOpen = false
+			state.value.outlineOpen = false // they share the left edge
 			nextTick(() => search.value?.focus())
 		}
 	},
@@ -182,7 +181,7 @@ const total = LIBRARY.reduce((n, g) => n + g.presets.length, 0)
 	<aside
 		v-if="state.libraryOpen && !state.readonly"
 		ref="panel"
-		class="absolute bottom-24 left-4 top-14 z-10 flex w-72 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
+		class="absolute bottom-32 left-3 top-[4.5rem] lg:bottom-20 z-10 flex w-72 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
 		aria-label="Shape library"
 		data-testid="shape-library"
 		data-print="hide"

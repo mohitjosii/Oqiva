@@ -39,6 +39,6 @@ const shown = computed(() =>
 			:class="status === 'saving' ? 'animate-spin' : ''"
 			aria-hidden="true"
 		/>
-		<span>{{ shown.text }}</span>
+		<span class="max-sm:sr-only">{{ shown.text }}</span>
 	</p>
 </template>

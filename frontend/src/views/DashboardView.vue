@@ -27,7 +27,7 @@ const firstName = computed(() => session.user.full_name.split(" ")[0])
 const showProject = ref(false)
 const creating = ref(false)
 
-const { boards, loading, error, load } = useBoardList(() => ({
+const { boards, hasMore, loading, error, load } = useBoardList(() => ({
 	scope: "all",
 	workspace: route.params.workspace,
 	limit: 12,
@@ -148,7 +148,17 @@ async function newBoard() {
 				>
 					Loading…
 				</p>
+				<p v-else-if="!boards.length" class="py-8 text-center text-sm text-ink-gray-5">
+					No boards yet. Create one with New board.
+				</p>
 				<BoardGrid v-else :boards="boards" @action="actions.run" />
+				<div v-if="hasMore" class="mt-6 flex justify-center">
+					<Button
+						variant="subtle"
+						label="View all boards"
+						@click="router.push({ name: 'all', params: { workspace: workspace.name } })"
+					/>
+				</div>
 			</section>
 		</template>
 

@@ -115,6 +115,7 @@ async function standIn() {
 await standIn()
 
 async function ask(kind, text) {
+	await page.getByTestId("insert-button").click()
 	await page.getByTestId("ai-tool").click()
 	await dialog.waitFor()
 	await page.getByTestId("ai-prompt").waitFor()
@@ -124,7 +125,7 @@ async function ask(kind, text) {
 	await page.getByTestId("ai-generate").click()
 }
 
-await step("a new board opens with a Create with AI button", async () => {
+await step("with AI off on the server, a new board shows no Create with AI button", async () => {
 	await page.goto(`${BASE}/oqiva/welcome`)
 	await page.getByRole("button", { name: "Continue" }).click()
 	await page.getByRole("button", { name: /Switch workspace/ }).click()
@@ -136,22 +137,25 @@ await step("a new board opens with a Create with AI button", async () => {
 	await page.waitForURL(/\/oqiva\/board\//)
 	board = page.url().split("/board/")[1]
 	await canvas.waitFor()
-	await page.getByTestId("ai-tool").waitFor()
-	assert.equal(await page.getByTestId("ai-tool").getAttribute("title"), "Create with AI")
+	await page.getByTestId("insert-button").click()
+	await page.getByTestId("insert-menu").waitFor()
+	assert.equal(await page.getByTestId("ai-tool").count(), 0, "no button that can only say AI is off")
+	await shot(page, "ai-off")
 })
 
-await step("with the provider off, the real server's answer is shown as an honest not-enabled state", async () => {
-	await page.getByTestId("ai-tool").click()
-	await page.getByTestId("ai-off").waitFor()
-	assert.match(await page.getByTestId("ai-off").innerText(), /not turned on/i)
-	assert.equal(await page.getByTestId("ai-prompt").count(), 0, "no form is offered")
-	await shot(page, "ai-off")
+await step("once AI is switched on, the board shows the Create with AI button", async () => {
+	fake.on = true
+	await page.reload()
+	await canvas.waitFor()
+	await page.waitForTimeout(500)
+	await page.getByTestId("insert-button").click()
+	assert.match(await page.getByTestId("ai-tool").innerText(), /Create with AI/)
 	await page.keyboard.press("Escape")
-	await page.getByTestId("ai-off").waitFor({ state: "detached" })
 })
 
 await step("when enabled, the dialog offers three kinds and a description of 3 to 2000 characters", async () => {
 	fake.on = true
+	await page.getByTestId("insert-button").click()
 	await page.getByTestId("ai-tool").click()
 	await page.getByTestId("ai-prompt").waitFor()
 	const create = page.getByTestId("ai-generate")
@@ -300,14 +304,14 @@ await step("a request in progress can be cancelled and nothing is drawn", async 
 })
 
 await step("a person who can only view has no way to ask", async () => {
-	const readonly = await page.evaluate(() => document.querySelector('[data-testid="ai-tool"]')?.disabled)
-	assert.equal(readonly, false, "an editor can ask")
+	assert.equal(await page.getByTestId("insert-button").count(), 1, "an editor can ask")
 })
 
 await step("on a phone the dialog fits the screen", async () => {
 	await page.setViewportSize({ width: 390, height: 780 })
 	await page.waitForTimeout(300)
-	await page.getByTestId("ai-tool").click({ force: true })
+	await page.getByTestId("insert-button").click({ force: true })
+	await page.getByTestId("ai-tool").click()
 	await page.getByTestId("ai-prompt").waitFor()
 	const box = await dialog.boundingBox()
 	assert.ok(box.x >= 0 && box.x + box.width <= 390 + 1, `inside the width (${JSON.stringify(box)})`)

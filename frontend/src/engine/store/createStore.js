@@ -12,6 +12,7 @@ import { History } from "./history"
 import { flattenFlowcharts, nestFlowcharts } from "../modes/flowchart/document"
 import { flattenMindmaps, nestMindmaps } from "../modes/mindmap/document"
 import { cloneSelection } from "./clone"
+import { movableDiagramIds, movedPatch, placeDiagrams, takeDiagrams } from "./diagrams"
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -101,6 +102,7 @@ export function createStore(document, { readonly = false } = {}) {
 		editingNew: false, // the object being edited was just created
 		spaceHeld: false,
 		hoverId: null, // the object under the pointer, for quick-add arrows
+		hoverSection: null, // the section a click would pick
 		anchorShapes: [], // ids of objects whose anchors are shown
 		snap: null, // the anchor a connector end would attach to: {objectId, anchor}
 		guides: [], // alignment guides shown while dragging
@@ -113,6 +115,7 @@ export function createStore(document, { readonly = false } = {}) {
 		canComment: false, // this person may start a comment (even when they may not edit)
 		commentsOpen: false, // the comments panel is showing
 		commentDraft: null, // a comment about to be written: {anchor_type, shape_id | x, y}
+		commentText: "", // the words typed in it so far
 		openThread: null, // the thread being looked at
 		cursor: null, // where this person's pointer is on the board: {x, y}
 		versionsOpen: false, // the version history panel is showing
@@ -138,12 +141,12 @@ export function createStore(document, { readonly = false } = {}) {
 		mapDrag: null, // a node being dragged: {id, point, target}, or a whole map: {mapId, dx, dy}
 		outlineOpen: false, // the outline panel of a mind map is showing
 		focusBranch: false, // dim everything but the selected branch of a mind map
-		notePanel: null, // the node whose note is open in the side panel
+		viewCollapsed: {}, // for someone who may only look: branches they folded or opened, for them alone
 		libraryOpen: false, // the shape library panel is showing
 		recentPresets: [], // keys of library shapes placed lately, newest first
 		hintFrame: null, // the frame a dragged library shape would land in
 		editingSelectAll: false, // the text being edited starts selected, so typing replaces it
-		minimap: true, // the overview map is showing
+		minimap: false, // the overview map is showing
 		peers: [], // the other people here: {clientId, id, name, color, cursor, selection}
 	})
 
@@ -247,9 +250,18 @@ export function createStore(document, { readonly = false } = {}) {
 		if (ids) state.selection = exists(ids)
 	}
 
+	// An editor open on something that is gone (a peer deleted it, or undo removed it) closes;
+	// left open, it would keep every keyboard shortcut switched off.
+	function dropStaleEditing() {
+		if (state.editingId && !listOf(state.editingId)) state.editingId = null
+		if (state.editingNodeId && !listOf(state.editingNodeId)) state.editingNodeId = null
+		if (state.editingFlowId && !listOf(state.editingFlowId)) state.editingFlowId = null
+	}
+
 	function replay(ops, origin) {
 		for (const op of ops) applyOp(op)
 		state.selection = exists(state.selection)
+		dropStaleEditing()
 		emit({ type: "change", origin, ops })
 	}
 
@@ -290,7 +302,7 @@ export function createStore(document, { readonly = false } = {}) {
 		if (!real.length) return false
 		for (const op of real) applyOp(op)
 		state.selection = exists(state.selection)
-		if (state.editingId && !listOf(state.editingId)) state.editingId = null
+		dropStaleEditing()
 		emit({ type: "change", origin: "remote", ops: real })
 		return true
 	}
@@ -530,7 +542,20 @@ export function createStore(document, { readonly = false } = {}) {
 						to: { x: c.to.x + dx, y: c.to.y + dy },
 					},
 				}))
-			return store.updateItems([...changes, ...lines], { label: "Move", ...options })
+			const shapes = [...changes, ...lines]
+			const diagrams = movableDiagramIds(store, ids)
+			if (!diagrams.length) return store.updateItems(shapes, { label: "Move", ...options })
+			const ops = []
+			for (const change of [
+				...shapes,
+				...diagrams.map((id) => ({ id, patch: movedPatch(find(id), dx, dy) })),
+			]) {
+				const list = listOf(change.id)
+				const same = ops.find((op) => op.list === list)
+				if (same) same.changes.push(change)
+				else ops.push({ t: "update", list, changes: [change] })
+			}
+			return store.applyOps(ops, { label: "Move", ...options })
 		},
 
 		setCanvas(patch, label = "Canvas settings") {
@@ -614,10 +639,36 @@ export function createStore(document, { readonly = false } = {}) {
 
 		duplicate(ids, offset = 10) {
 			if (!writable()) return []
-			const copies = store.cloneItems(exists(ids), offset)
-			if (!copies.objects.length && !copies.connectors.length) return []
-			store.addItems(copies, { label: "Duplicate" })
-			return [...copies.objects, ...copies.connectors].map((item) => item.id)
+			const taken = {
+				...store.cloneItems(exists(ids), 0),
+				diagrams: takeDiagrams(store, ids),
+			}
+			return store.placeCopies(taken, offset, { label: "Duplicate" })
+		},
+
+		// Puts copies ({objects, connectors} as cloneItems makes them, {diagrams} as takeDiagrams
+		// does) on the board as one step, selected. Returns the ids to select, [] if it could not.
+		placeCopies({ objects, connectors, diagrams }, offset, { label = "Paste" } = {}) {
+			if (!writable()) return []
+			const all = [...objects, ...connectors].map((item) => item.id)
+			const copies = cloneSelection(objects, connectors, all, offset)
+			// Copies go on top of the board, in the order they had among themselves.
+			let z = store.nextZ()
+			copies.objects.sort((a, b) => a.z - b.z).forEach((object) => (object.z = z++))
+			let zc = store.nextConnectorZ()
+			copies.connectors.sort((a, b) => a.z - b.z).forEach((line) => (line.z = zc++))
+			// A diagram on its own lands well clear of the original; among shapes it keeps its place.
+			const alone = !copies.objects.length && !copies.connectors.length
+			const placed = placeDiagrams(store, diagrams, alone ? offset * 4 : offset)
+			const ops = [...placed.ops]
+			if (copies.connectors.length)
+				ops.unshift({ t: "add", list: "connectors", items: copies.connectors })
+			if (copies.objects.length)
+				ops.unshift({ t: "add", list: "objects", items: copies.objects })
+			const select = [...copies.objects, ...copies.connectors]
+				.map((item) => item.id)
+				.concat(placed.select)
+			return store.applyOps(ops, { label, select }) ? select : []
 		},
 
 		// A drag, resize or text edit: many live updates that become one undo step.
@@ -679,6 +730,24 @@ export function createStore(document, { readonly = false } = {}) {
 
 		// Takes back the last step as though it never happened: it cannot be redone. Used when a
 		// new text box is left empty, so creating and abandoning it leaves no trace.
+		historyMark: () => history.mark(),
+		mergeHistory(mark, label) {
+			const merged = history.mergeSince(mark, label)
+			if (merged) historyVersion.value++
+			return merged
+		},
+
+		// Forgets the step that created ``id`` if it is still the newest one (an empty text box that
+		// was never typed in); false when something else happened since, so nothing else is lost.
+		discardCreation(id) {
+			const entry = history.undoStack.at(-1)
+			const creates = entry?.undo?.some(
+				(op) => op.t === "remove" && op.list === "objects" && op.ids?.includes(id),
+			)
+			if (!creates) return false
+			return store.discardLastStep()
+		},
+
 		discardLastStep() {
 			const entry = history.undoStack.pop()
 			if (!entry) return false

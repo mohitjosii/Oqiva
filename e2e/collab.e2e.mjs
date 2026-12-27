@@ -124,7 +124,7 @@ await step("revoking someone's access takes it away while they have the board op
 	await B.page.locator("header").getByText("No access", { exact: true }).waitFor()
 	await shot(B.page, "p5-6-revoked")
 	await call(A, "share.add_person", { board, person: creds.b.user, level: "edit" })
-	await poll(async () => /Can edit/.test(await B.page.locator("header").innerText()), "B's edit access back", 20000)
+	await poll(async () => (await B.page.getByTestId("insert-button").count()) === 1 && !/No access/.test(await B.page.locator("header").innerText()), "B's edit access back", 20000)
 })
 
 await step("two people who lose the connection both keep drawing, and both shapes survive", async () => {

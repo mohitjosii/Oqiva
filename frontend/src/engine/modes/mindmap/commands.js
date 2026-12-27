@@ -2,7 +2,7 @@
 // functions decide what changes, storeOps.js turns it into one undoable step, and the node that
 // should be selected (and edited) next is chosen here.
 
-import { applyChange, clearMap, createNewMap, removeMap } from "./storeOps"
+import { applyChange, createNewMap, removeMap } from "./storeOps"
 import * as tree from "./tree"
 
 // True when what is selected is only mind map nodes, so the mind map owns Tab, Enter and the arrows.
@@ -149,26 +149,32 @@ async function deleteSelected(store, host) {
 		if (!byMap.has(n.mapId)) byMap.set(n.mapId, [])
 		byMap.get(n.mapId).push(n)
 	}
-	// The root: the only map on the board is cleared, one of several is deleted whole.
-	for (const [mapId, picked] of byMap) {
-		const map = store.getMap(mapId)
-		if (!picked.some((n) => n.id === map.rootId)) continue
-		const several = store.maps.value.length > 1
-		const message = several
-			? "Delete this whole mind map?"
-			: "Clear this mind map? Only the central idea stays."
+	// A picked central idea deletes its whole map, even the only map on the board (undo brings it
+	// back). Clearing instead left a lone root that could never be deleted.
+	const rootMaps = [...byMap.keys()].filter((mapId) =>
+		byMap.get(mapId).some((n) => n.id === store.getMap(mapId)?.rootId),
+	)
+	if (rootMaps.length) {
+		const message =
+			rootMaps.length > 1
+				? `Delete ${rootMaps.length} whole mind maps?`
+				: "Delete this whole mind map?"
 		if (host.ask && !(await host.ask(message))) return false
-		return several ? removeMap(store, mapId) : clearMap(store, mapId)
 	}
+	const rest = [...byMap].filter(([mapId]) => !rootMaps.includes(mapId))
 	let total = 0
-	for (const [mapId, picked] of byMap) {
+	for (const [mapId, picked] of rest) {
 		const nodes = store.nodesOfMap(mapId)
 		const ids = new Set(picked.flatMap((n) => tree.subtreeIds(nodes, n.id)))
 		total += ids.size
 	}
-	if (total > 1 && host.ask && !(await host.ask(`Delete ${total} nodes?`))) return false
+	if (!rootMaps.length && total > 1 && host.ask && !(await host.ask(`Delete ${total} nodes?`)))
+		return false
+	// Everything below is one Delete, so one Ctrl+Z brings all of it back.
+	const mark = store.historyMark()
 	let ok = false
-	for (const [mapId, picked] of byMap) {
+	for (const mapId of rootMaps) ok = removeMap(store, mapId) || ok
+	for (const [mapId, picked] of rest) {
 		// Delete the topmost picked nodes; their subtrees go with them.
 		const nodes = store.nodesOfMap(mapId)
 		const ids = new Set(picked.map((n) => n.id))
@@ -203,5 +209,6 @@ async function deleteSelected(store, host) {
 				selectUndo: picked.map((n) => n.id),
 			}) || ok
 	}
+	store.mergeHistory(mark, "Delete")
 	return ok
 }

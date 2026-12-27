@@ -46,16 +46,22 @@ const creating = ref(false)
 
 const nav = computed(() => {
 	const params = { workspace: route.params.workspace }
-	return [
-		{ name: "dashboard", label: "Home", icon: "home" },
-		{ name: "recent", label: "Recent", icon: "clock" },
-		{ name: "favorites", label: "Favorites", icon: "star" },
-		{ name: "shared", label: "Shared with me", icon: "share-2" },
-		{ name: "templates", label: "Templates", icon: "layout" },
-		{ name: "notifications", label: "Notifications", icon: "bell" },
-		{ name: "archived", label: "Archive", icon: "archive" },
-		{ name: "trash", label: "Trash", icon: "trash-2" },
-	].map((item) => ({ ...item, to: { name: item.name, params } }))
+	return (
+		[
+			{ name: "dashboard", label: "Home", icon: "home" },
+			{ name: "all", label: "All boards", icon: "grid" },
+			{ name: "recent", label: "Recent", icon: "clock" },
+			{ name: "favorites", label: "Favorites", icon: "star" },
+			{ name: "shared", label: "Shared with me", icon: "share-2" },
+			{ name: "templates", label: "Templates", icon: "layout" },
+			{ name: "notifications", label: "Notifications", icon: "bell" },
+			{ name: "archived", label: "Archive", icon: "archive" },
+			{ name: "trash", label: "Trash", icon: "trash-2" },
+		]
+			// A Guest may not open the trash (the server refuses), so the link is not offered.
+			.filter((item) => item.name !== "trash" || powers.value.canCreate)
+			.map((item) => ({ ...item, to: { name: item.name, params } }))
+	)
 })
 
 watch(
@@ -171,13 +177,21 @@ async function logout() {
 	}
 }
 
+// Templates opened from a project page make the new board in that project.
+function openTemplates() {
+	router.push({
+		name: "templates",
+		params: { workspace: route.params.workspace },
+		query: route.params.project ? { project: route.params.project } : {},
+	})
+}
+
 // What the header's buttons become on a small screen.
 const moreMenu = computed(() => [
 	{
 		label: "From template",
 		icon: "layout",
-		onClick: () =>
-			router.push({ name: "templates", params: { workspace: route.params.workspace } }),
+		onClick: () => openTemplates(),
 	},
 	{ label: "Import a board file", icon: "upload", onClick: () => importInput.value?.click() },
 ])
@@ -383,12 +397,7 @@ const userMenu = computed(() => [
 					variant="subtle"
 					iconLeft="layout"
 					label="From template"
-					@click="
-						router.push({
-							name: 'templates',
-							params: { workspace: route.params.workspace },
-						})
-					"
+					@click="openTemplates()"
 				/>
 				<Button
 					v-if="powers.canCreate && !small"

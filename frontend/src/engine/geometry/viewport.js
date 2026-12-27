@@ -47,20 +47,25 @@ export function visibleRect(viewport, size) {
 	}
 }
 
-// A viewport showing ``bounds`` centred with ``padding`` screen pixels around it. It never
+// A viewport showing ``bounds`` centred with ``padding`` screen pixels around it (one number, or
+// {top, right, bottom, left} when the edges are covered by different amounts). It never
 // zooms in past ``maxScale``, so one small shape is not blown up to fill the screen.
 export function fitBounds(bounds, size, { padding = 48, maxScale = 1 } = {}) {
 	if (!bounds || bounds.w <= 0 || bounds.h <= 0)
 		return { x: size.width / 2, y: size.height / 2, scale: 1 }
+	const pad =
+		typeof padding === "number"
+			? { top: padding, right: padding, bottom: padding, left: padding }
+			: padding
 	const room = {
-		w: Math.max(1, size.width - padding * 2),
-		h: Math.max(1, size.height - padding * 2),
+		w: Math.max(1, size.width - pad.left - pad.right),
+		h: Math.max(1, size.height - pad.top - pad.bottom),
 	}
 	const scale = clampScale(Math.min(room.w / bounds.w, room.h / bounds.h, maxScale))
 	return {
 		scale,
-		x: (size.width - bounds.w * scale) / 2 - bounds.x * scale,
-		y: (size.height - bounds.h * scale) / 2 - bounds.y * scale,
+		x: pad.left + (size.width - pad.left - pad.right - bounds.w * scale) / 2 - bounds.x * scale,
+		y: pad.top + (size.height - pad.top - pad.bottom - bounds.h * scale) / 2 - bounds.y * scale,
 	}
 }
 

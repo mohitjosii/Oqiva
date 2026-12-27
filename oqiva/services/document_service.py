@@ -448,17 +448,28 @@ def _check_flowcharts(charts: list, seen: set) -> None:
 				_bad(edge_id, _("the order is not valid."))
 
 
-def check_crdt_state(crdt_state) -> str:
-	"""The collaboration state sent with a save: base64 text of at most twice the document limit.
+def crdt_state_limit() -> int:
+	"""The longest collaboration state kept: base64 of twice the document limit."""
+	return get_setting("max_document_bytes") * 2 * 4 // 3 + 8
 
-	The server cannot read it (it holds no Yjs), so it checks only that it is well-formed text of
-	a sane size. Whoever loads it sanitises what comes out of it, as for anything from a peer."""
+
+def check_crdt_state(crdt_state) -> str:
+	"""The collaboration state sent with a save, as it should be stored.
+
+	The server cannot read it (it holds no Yjs), so it checks only that it is well-formed base64
+	text. Whoever loads it sanitises what comes out of it, as for anything from a peer.
+
+	A Yjs state only grows (it remembers deletions), so a busy board's state can outgrow the limit
+	while its document is still small. That must never stop the save: the state is simply not kept
+	(stored empty), exactly like a save sent without one. The document is always the truth; a board
+	with no state is seeded from its document by the next browser that opens it, which starts a
+	fresh, compact history."""
 	if crdt_state in (None, ""):
 		return ""
 	if not isinstance(crdt_state, str):
 		raise OqivaError(_("The collaboration state is not valid."))
-	if len(crdt_state) > get_setting("max_document_bytes") * 2 * 4 // 3 + 8:
-		raise OqivaLimitExceeded(_("This board's history is too large to save."))
+	if len(crdt_state) > crdt_state_limit():
+		return ""
 	try:
 		base64.b64decode(crdt_state, validate=True)
 	except binascii.Error, ValueError:
@@ -569,7 +580,8 @@ def save_document(
 	"""Save a board's content.
 
 	``crdt_state`` is the client's collaboration state for the same content. A save without it
-	clears the stored one, so a state that no longer matches the document is never kept.
+	clears the stored one, so a state that no longer matches the document is never kept; a state
+	too large to keep is cleared the same way instead of failing the save.
 	``resync`` says the content was too large to share live, so everyone with the board open is
 	told to fetch it.
 
@@ -584,7 +596,7 @@ def save_document(
 		raise OqivaError(_("A save needs an id."))
 	parsed, count = parse_document(document)
 	crdt = check_crdt_state(crdt_state)
-	file_service.check_images(user, parsed)
+	file_service.check_images(user, parsed, row.name)
 	# The row lock is what makes "check the revision, then write" one step. Without it two
 	# saves could both read revision N and both write N+1.
 	current = frappe.db.get_value(
@@ -617,4 +629,6 @@ def save_document(
 		realtime.resync(row.name)
 	comment_service.reconcile_missing(row.name, parsed)
 	version_service.maybe_auto(row.name, document, revision, parsed["schemaVersion"], count, user)
-	return {"revision": revision, "replayed": False}
+	# ``crdt_dropped``: the state sent was too large to keep, so the board will be reseeded from
+	# its document the next time it is opened with nobody else in it.
+	return {"revision": revision, "replayed": False, "crdt_dropped": bool(crdt_state) and not crdt}

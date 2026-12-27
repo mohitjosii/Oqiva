@@ -7,9 +7,9 @@ from oqiva.services import project_service
 
 
 @frappe.whitelist()
-def list_projects(workspace: str, include_archived: bool = False) -> list[dict]:
-	"""Projects of a workspace."""
-	return project_service.list_projects(current_user(), workspace, include_archived)
+def list_projects(workspace: str, include_archived: bool = False, trashed: bool = False) -> list[dict]:
+	"""Projects of a workspace: live ones, live and archived ones, or (``trashed``) those in Trash."""
+	return project_service.list_projects(current_user(), workspace, bool(include_archived), bool(trashed))
 
 
 @frappe.whitelist()

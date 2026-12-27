@@ -10,6 +10,7 @@ defineProps({
 	active: { type: Boolean, default: false },
 	disabled: { type: Boolean, default: false },
 	caret: { type: Boolean, default: false },
+	large: { type: Boolean, default: false }, // the main toolbar
 	pressed: { type: Boolean, default: undefined },
 })
 </script>
@@ -17,10 +18,19 @@ defineProps({
 <template>
 	<button
 		type="button"
-		class="inline-flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-md text-ink-gray-7 transition-colors hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5 disabled:pointer-events-none disabled:opacity-40"
+		class="inline-flex shrink-0 items-center justify-center gap-0.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5 disabled:pointer-events-none disabled:opacity-40"
 		:class="[
-			active ? 'bg-surface-gray-3 text-ink-gray-9' : '',
-			label ? 'min-w-[3.5rem] px-2 text-sm' : caret ? 'w-11' : 'w-8',
+			active ? 'bg-blue-600 text-white' : 'text-ink-gray-8 hover:bg-surface-gray-2',
+			large ? 'h-10' : 'h-8',
+			label
+				? 'min-w-[3rem] px-1.5 text-sm'
+				: large
+					? caret
+						? 'w-[3.25rem]'
+						: 'w-10'
+					: caret
+						? 'w-11'
+						: 'w-8',
 		]"
 		:title="title"
 		:aria-label="title"
@@ -30,15 +40,21 @@ defineProps({
 		<span v-if="label" class="tabular-nums">{{ label }}</span>
 		<span
 			v-else-if="icon && icon.startsWith('lucide-')"
-			:class="icon"
-			class="block h-[18px] w-[18px]"
+			class="block"
+			:class="[icon, large ? 'h-5 w-5' : 'h-[18px] w-[18px]']"
 			aria-hidden="true"
 		/>
-		<FeatherIcon v-else :name="icon" class="h-[18px] w-[18px]" aria-hidden="true" />
+		<FeatherIcon
+			v-else
+			:name="icon"
+			:class="large ? 'h-5 w-5' : 'h-[18px] w-[18px]'"
+			aria-hidden="true"
+		/>
 		<FeatherIcon
 			v-if="caret"
 			name="chevron-down"
-			class="h-3 w-3 text-ink-gray-5"
+			:class="active ? 'text-white' : 'text-ink-gray-5'"
+			class="h-3 w-3"
 			aria-hidden="true"
 		/>
 	</button>

@@ -2,6 +2,7 @@
 import { Button, LoadingIndicator } from "frappe-ui"
 import { onMounted } from "vue"
 import { useRouter } from "vue-router"
+import ErrorState from "@/components/ErrorState.vue"
 import NotificationList from "@/components/NotificationList.vue"
 import PageHeader from "@/components/PageHeader.vue"
 import { loadNotifications, markAllRead, markRead, notifications } from "@/data/notifications"
@@ -16,7 +17,7 @@ async function open(item) {
 </script>
 
 <template>
-	<div class="mx-auto max-w-3xl p-6">
+	<div class="mx-auto max-w-3xl">
 		<PageHeader title="Notifications" subtitle="Shares, mentions and replies on your boards.">
 			<template #actions>
 				<Button
@@ -28,8 +29,13 @@ async function open(item) {
 				/>
 			</template>
 		</PageHeader>
+		<ErrorState
+			v-if="notifications.error && !notifications.items.length"
+			:error="notifications.error"
+			@retry="loadNotifications()"
+		/>
 		<div
-			v-if="notifications.loading && !notifications.items.length"
+			v-else-if="notifications.loading && !notifications.items.length"
 			class="flex justify-center py-10"
 			role="status"
 		>

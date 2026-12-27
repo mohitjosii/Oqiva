@@ -8,8 +8,9 @@ A version is a full copy of the board's document. Three kinds:
 
 Retention keeps the newest ``version_retention`` automatic versions (Auto and Pre-restore)
 and every Named or pinned one. On top of that, automatic versions older than
-``history_retention_days`` (3 by default) are deleted by an hourly job, so history is short-lived
-unless a person names or pins a version to keep it. Restore itself runs in the browser as one ordinary edit
+``history_retention_days`` (3 by default) are deleted by an hourly job, except the newest
+``HISTORY_KEEP_NEWEST`` of each board, so a quiet board never loses all its history; anything
+older lives only if a person names or pins it. Restore itself runs in the browser as one ordinary edit
 (the server never writes a document behind a live room); the one server-side restore is for
 a board whose stored content cannot be opened at all.
 """
@@ -35,6 +36,7 @@ PRUNE_EVERY_SECONDS = 3600
 PURGE_BATCH = 200  # Versions deleted per commit by the history job
 PURGE_MAX_PER_RUN = 5000  # So one run of the hourly job stays short; the rest goes next hour
 AUTOMATIC = ("Auto", "Pre-restore")
+HISTORY_KEEP_NEWEST = 20  # Automatic versions of a board kept whatever their age
 
 
 def _next_number(board: str) -> int:
@@ -176,19 +178,37 @@ def history_cutoff():
 	return add_to_date(now_datetime(), days=-history_days())
 
 
+def _old_history_batch(cutoff, limit: int) -> list[str]:
+	"""Names of automatic, unpinned versions created before ``cutoff`` that are not among the newest
+	``HISTORY_KEEP_NEWEST`` automatic versions of their board."""
+	rows = frappe.db.sql(
+		"""select name from (
+			select name, creation,
+				row_number() over (partition by board order by version_number desc) as position
+			from `tabOqiva Board Version`
+			where kind in ('Auto', 'Pre-restore') and pinned = 0
+		) ranked
+		where position > %(keep)s and creation < %(cutoff)s
+		limit %(limit)s""",
+		{"keep": HISTORY_KEEP_NEWEST, "cutoff": cutoff, "limit": limit},
+	)
+	return [name for (name,) in rows]
+
+
 def purge_old_history() -> int:
 	"""Hourly: delete automatic history older than the history retention (3 days by default).
 
-	Only Auto and Pre-restore versions that are not pinned go. A Named version, or one a person
-	pinned, is something they chose to keep, so it stays. Versions are removed straight from the
-	table, in small batches with a commit after each, so a large backlog never holds one long
+	Only Auto and Pre-restore versions that are not pinned go, and never the newest
+	``HISTORY_KEEP_NEWEST`` automatic versions of a board, however old: a board nobody has touched
+	for a while keeps its recent history instead of losing all of it. A Named version, or one a
+	person pinned, is something they chose to keep, so it stays. Versions are removed straight from
+	the table, in small batches with a commit after each, so a large backlog never holds one long
 	transaction; a run stops after ``PURGE_MAX_PER_RUN`` and the next hour carries on. Copies of
 	deleted versions left in the "Deleted Document" log by older releases go with them."""
 	cutoff = history_cutoff()
-	filters = {"kind": ["in", AUTOMATIC], "pinned": 0, "creation": ["<", cutoff]}
 	removed = 0
 	while removed < PURGE_MAX_PER_RUN:
-		names = frappe.get_all(VERSION_DOCTYPE, filters=filters, pluck="name", limit_page_length=PURGE_BATCH)
+		names = _old_history_batch(cutoff, PURGE_BATCH)
 		if not names:
 			break
 		frappe.db.delete(VERSION_DOCTYPE, {"name": ["in", names]})

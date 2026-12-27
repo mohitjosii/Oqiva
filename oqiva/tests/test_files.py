@@ -212,6 +212,86 @@ class TestImagesInDocuments(FileTestCase):
 			self.save(image("i1", "/files/anything.png"))
 
 
+class TestPicturesOutliveTheirOrigin(FileTestCase):
+	"""B1: a board whose pictures came from another board keeps saving when that board goes."""
+
+	def save(self, board, *objects, user=None):
+		base = frappe.db.get_value(BOARD_DOCTYPE, board, "revision")
+		return document_service.save_document(
+			user or self.w.member, board, doc(*objects), base, frappe.generate_hash(length=10)
+		)
+
+	def new_board(self, title):
+		from oqiva.services import board_service
+
+		return board_service.create_board(self.w.member, self.w.workspace, self.w.project, title)["name"]
+
+	def attached(self, board, src):
+		return frappe.db.exists(
+			"File", {"file_url": src, "attached_to_doctype": BOARD_DOCTYPE, "attached_to_name": board}
+		)
+
+	def test_a_picture_pasted_from_another_board_is_attached_here_too(self):
+		"""Success: the first save that brings a picture from another board attaches a copy to this one,
+		so trashing and purging the original board does not break the next save."""
+		from oqiva.services import board_service
+
+		origin = self.new_board("Origin")
+		src = file_service.upload_image(self.w.member, origin, PNG)["src"]
+		self.save(self.w.board, image("i1", src))
+		self.assertTrue(self.attached(self.w.board, src))
+		board_service.trash_board(self.w.member, origin)
+		self.assertFalse(self.save(self.w.board, image("i1", src), shape("s1"))["replayed"])
+		board_service.delete_board_records(origin)
+		self.assertFalse(self.save(self.w.board, image("i1", src), shape("s2"))["replayed"])
+		self.assertTrue(file_service.read_board_picture(self.w.board, src)[1])  # still on disk
+
+	def test_a_picture_already_on_the_board_stays_allowed_whatever_happened_to_its_file(self):
+		"""Boundary: content saved before this fix, pointing at a board the saver cannot reach any more,
+		does not make every later save fail."""
+		hidden = frappe.get_doc(
+			{"doctype": "File", "file_name": "old.png", "is_private": 1, "content": PNG}
+		).insert(ignore_permissions=True)
+		try:
+			frappe.db.set_value(
+				BOARD_DOCTYPE,
+				self.w.board,
+				"document",
+				doc(image("i1", hidden.file_url)),
+				update_modified=False,
+			)
+			self.assertFalse(self.save(self.w.board, image("i1", hidden.file_url), shape("s1"))["replayed"])
+			# ...but it cannot be copied onto another board by someone who cannot see it.
+			with self.assertRaises(OqivaError):
+				self.save(self.new_board("Elsewhere"), image("i1", hidden.file_url))
+		finally:
+			frappe.delete_doc("File", hidden.name, ignore_permissions=True, force=True)
+
+	def test_a_duplicate_owns_its_pictures(self):
+		"""Success: duplicating a board attaches its pictures to the copy, which keeps saving after the
+		original is purged."""
+		from oqiva.services import board_service
+
+		src = self.upload()["src"]
+		self.save(self.w.board, image("i1", src))
+		copy = board_service.duplicate_board(self.w.member, self.w.board)["name"]
+		self.assertTrue(self.attached(copy, src))
+		board_service.trash_board(self.w.member, self.w.board)
+		board_service.delete_board_records(self.w.board)
+		self.assertFalse(self.save(copy, image("i1", src), shape("s1"))["replayed"])
+		self.assertEqual(file_service.read_board_picture(copy, src)[0], "image/png")
+
+	def test_someone_elses_picture_is_still_refused(self):
+		"""Failure: the fix does not let a document point at a file the saver cannot view."""
+		from oqiva.services import board_service
+
+		hidden = board_service.create_board(self.w.outsider, self.w.other_workspace, None, "Hidden")["name"]
+		src = file_service.upload_image(self.w.outsider, hidden, PNG)["src"]
+		with self.assertRaises(OqivaError):
+			self.save(self.w.board, image("i1", src))
+		self.assertFalse(self.attached(self.w.board, src))
+
+
 class TestThumbnail(FileTestCase):
 	def test_saves_a_thumbnail_and_replaces_the_old_one_with_its_file(self):
 		first = file_service.save_thumbnail(self.w.member, self.w.board, PNG)["thumbnail"]

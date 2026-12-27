@@ -5,10 +5,10 @@ from frappe import _
 from frappe.query_builder.functions import Count
 from frappe.utils import now_datetime
 
-from oqiva.access import require, resolve
+from oqiva.access import may, require, resolve
 from oqiva.access.guard import service_write
 from oqiva.constants import PROJECT_COLORS
-from oqiva.exceptions import OqivaError
+from oqiva.exceptions import OqivaError, OqivaForbidden
 
 _FIELDS = [
 	"name",
@@ -24,16 +24,44 @@ _FIELDS = [
 ]
 
 
+Board = frappe.qb.DocType("Oqiva Board")
+
+
 def _check_color(color: str) -> str:
 	if color not in PROJECT_COLORS:
 		raise OqivaError(_("Choose one of the available colours."))
 	return color
 
 
-def list_projects(user: str, workspace: str, include_archived: bool = False) -> list[dict]:
-	"""Live projects of a workspace the user belongs to, with board counts."""
+def _with_flags(row: dict) -> dict:
+	return {**row, "archived": bool(row.get("archived_on")), "trashed": bool(row.get("is_trashed"))}
+
+
+def list_projects(
+	user: str, workspace: str, include_archived: bool = False, trashed: bool = False
+) -> list[dict]:
+	"""Projects of a workspace the user belongs to, with board counts.
+
+	By default the live ones; ``include_archived`` adds archived ones. ``trashed`` lists only the
+	projects in Trash instead (Members and above, as for trashed boards), newest first, with
+	``board_count`` the boards that went to Trash with each and ``can_restore``."""
 	ctx = resolve.workspace_context(user, workspace)
 	require(ctx, "project:view")
+	if trashed:
+		if ctx.role_rank < 1:
+			raise OqivaForbidden()
+		rows = frappe.get_all(
+			"Oqiva Project",
+			filters={"workspace": workspace, "is_trashed": 1},
+			fields=_FIELDS,
+			order_by="trashed_on desc",
+			limit_page_length=0,
+		)
+		counts = _board_counts(rows, (Board.trashed_with_project, None))
+		restore = may(ctx, "project:restore")
+		return [
+			{**_with_flags(r), "board_count": counts.get(r.name, 0), "can_restore": restore} for r in rows
+		]
 	filters = {"workspace": workspace, "is_trashed": 0}
 	if not include_archived:
 		filters["archived_on"] = ["is", "not set"]
@@ -41,23 +69,32 @@ def list_projects(user: str, workspace: str, include_archived: bool = False) -> 
 		"Oqiva Project", filters=filters, fields=_FIELDS, order_by="project_name asc", limit_page_length=0
 	)
 	counts = {}
-	if rows and ctx.role_rank >= 1:  # a Guest is not told how many boards they cannot see
-		board = frappe.qb.DocType("Oqiva Board")
-		counts = dict(
-			frappe.qb.from_(board)
-			.select(board.project, Count(board.name))
-			.where(board.project.isin([r.name for r in rows]) & (board.is_trashed == 0))
-			.groupby(board.project)
-			.run()
-		)
-	return [{**r, "board_count": counts.get(r.name, 0)} for r in rows]
+	if ctx.role_rank >= 1:  # a Guest is not told how many boards they cannot see
+		counts = _board_counts(rows, (Board.project, Board.is_trashed == 0))
+	return [{**_with_flags(r), "board_count": counts.get(r.name, 0)} for r in rows]
+
+
+def _board_counts(rows: list, by: tuple) -> dict:
+	"""Boards per project. ``by`` is the board field holding the project and an extra condition."""
+	if not rows:
+		return {}
+	field, condition = by
+	query = (
+		frappe.qb.from_(Board)
+		.select(field, Count(Board.name))
+		.where(field.isin([r.name for r in rows]))
+		.groupby(field)
+	)
+	if condition is not None:
+		query = query.where(condition)
+	return dict(query.run())
 
 
 def get_project(user: str, project: str) -> dict:
 	"""One project the user can see."""
 	ctx, row = resolve.project_context(user, project)
 	require(ctx, "project:view")
-	return frappe.db.get_value("Oqiva Project", row.name, _FIELDS, as_dict=True)
+	return _with_flags(frappe.db.get_value("Oqiva Project", row.name, _FIELDS, as_dict=True))
 
 
 def create_project(

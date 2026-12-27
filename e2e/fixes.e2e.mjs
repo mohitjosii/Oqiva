@@ -206,6 +206,8 @@ await step("a chosen line type sticks for the next arrows", async () => {
 
 await step("a table row and a column can be resized one at a time", async () => {
 	await page.keyboard.press("Escape")
+	await page.getByTestId("comments-toggle").click() // the panel is over the right side of the board
+	await page.getByTestId("comment-panel").waitFor({ state: "detached" })
 	await page.getByTestId("table-button").click()
 	await page.getByTestId("table-size-3x3").click()
 	await done()

@@ -41,15 +41,18 @@ def create_workspace(user: str, workspace_name: str, personal: bool = False) -> 
 		frappe.db.savepoint("oqiva_workspace_insert")
 		doc.insert(ignore_permissions=True)
 	except frappe.UniqueValidationError:
-		if personal:
-			raise
 		frappe.db.rollback(save_point="oqiva_workspace_insert")
+		# Either this person's personal workspace was made a moment ago by their other tab, or someone
+		# with the same name took the slug. Only the first means there is nothing left to do.
+		if personal and _personal_workspace_now(user):
+			raise
 		doc = service_write(frappe.new_doc("Oqiva Workspace"))
 		doc.update(
 			{
 				"workspace_name": name,
 				"slug": f"{base}-{frappe.generate_hash(length=6)}",
 				"owner_user": user,
+				"personal_of": user if personal else None,
 			}
 		)
 		doc.insert(ignore_permissions=True)
@@ -72,7 +75,13 @@ def ensure_personal_workspace(user: str) -> str:
 		return create_workspace(user, name[:120], personal=True)
 	except frappe.UniqueValidationError:
 		frappe.db.rollback(save_point="oqiva_personal_workspace")
-		return frappe.db.get_value("Oqiva Workspace", {"personal_of": user}, "name")
+		return _personal_workspace_now(user)
+
+
+def _personal_workspace_now(user: str) -> str | None:
+	"""The personal workspace as it is in the database this moment. A plain read would answer from
+	when this request began, before another request created it; a locking read does not."""
+	return frappe.db.get_value("Oqiva Workspace", {"personal_of": user}, "name", for_update=True)
 
 
 def list_for_user(user: str) -> list[dict]:
@@ -122,8 +131,23 @@ def rename_workspace(user: str, workspace: str, workspace_name: str) -> dict:
 	return {"name": doc.name, "workspace_name": doc.workspace_name}
 
 
+def deleted_workspaces() -> list[str]:
+	"""Workspaces deleted but not yet purged. Their boards must not appear in any list, even to
+	someone they were shared with by name (Frappe adds those to a list on its own)."""
+	return frappe.get_all("Oqiva Workspace", filters={"is_deleted": 1}, pluck="name", limit_page_length=0)
+
+
+def live_workspace_filter() -> dict:
+	"""A filter to add to a board or project query so rows of deleted workspaces are left out."""
+	deleted = deleted_workspaces()
+	return {"workspace": ["not in", deleted]} if deleted else {}
+
+
 def delete_workspace(user: str, workspace: str) -> dict:
-	"""Soft-delete a workspace. Only its Owner may, and never a personal one."""
+	"""Soft-delete a workspace. Only its Owner may, and never a personal one.
+
+	It disappears at once; a daily job deletes it and everything in it for good after
+	``trash_service.WORKSPACE_RETENTION_DAYS``."""
 	ctx = resolve.workspace_context(user, workspace)
 	require(ctx, "workspace:delete")
 	members = frappe.get_all("Oqiva Workspace Member", filters={"workspace": workspace}, pluck="user")

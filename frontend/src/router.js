@@ -38,6 +38,12 @@ const routes = [
 				name: "notifications",
 				component: () => import("@/views/NotificationsView.vue"),
 			},
+			{
+				path: "boards",
+				name: "all",
+				component: () => import("@/views/BoardListView.vue"),
+				props: { scope: "all" },
+			},
 			...["recent", "favorites", "shared", "archived", "trash"].map((scope) => ({
 				path: scope,
 				name: scope,

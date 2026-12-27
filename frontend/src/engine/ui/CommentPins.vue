@@ -1,7 +1,7 @@
 <script setup>
 // The round markers on the board, one per thread, at the shape or place the thread is about.
 // They follow their shapes (and go with them when the shape is removed). The place a new comment
-// is about to go is shown dashed.
+// is about to go is shown dashed; if it was left half written, pressing it goes back to it.
 import { computed } from "vue"
 import { draftPosition, pinPosition } from "../comments/model"
 import { toScreen } from "../geometry/viewport"
@@ -35,6 +35,8 @@ function open(thread) {
 	state.value.openThread = thread.name
 	state.value.commentsOpen = true
 }
+// Back to a comment that was left half written (the panel was closed on it).
+const resume = () => (state.value.commentsOpen = true)
 const label = (t) =>
 	`${t.resolved ? "Resolved comment" : "Comment"} by ${t.author.full_name}, ${t.replies.length} replies`
 </script>
@@ -64,13 +66,19 @@ const label = (t) =>
 		>
 			{{ pin.thread.replies.length + 1 }}
 		</button>
-		<span
+		<button
 			v-if="draft"
-			class="absolute flex h-7 w-7 -translate-x-1/2 -translate-y-full items-center justify-center rounded-full rounded-bl-none border-2 border-dashed border-blue-600 bg-white/80 text-sm text-blue-700"
+			type="button"
+			class="pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-full items-center justify-center rounded-full rounded-bl-none border-2 border-dashed border-blue-600 bg-white/80 text-sm text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
 			:style="{ left: `${draft.x}px`, top: `${draft.y}px` }"
-			aria-hidden="true"
+			title="Your unfinished comment"
+			aria-label="Your unfinished comment"
 			data-testid="comment-draft-pin"
-			>+</span
+			@pointerdown.stop
+			@dblclick.stop
+			@click="resume"
 		>
+			+
+		</button>
 	</div>
 </template>

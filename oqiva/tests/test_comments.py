@@ -236,6 +236,23 @@ class TestResolving(CommentCase):
 		)
 		self.assertEqual((row.resolved, row.resolved_by, row.resolved_on), (0, None, None))
 
+	def test_resolving_does_not_mark_the_comment_as_edited(self):
+		"""Success (B6): resolve and reopen leave ``modified`` alone, so the thread never shows "edited"."""
+		name = self.pin()
+		past = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-5)
+		frappe.db.set_value(
+			COMMENT_DOCTYPE, name, {"creation": past, "modified": past}, update_modified=False
+		)
+		comment_service.set_resolved(self.w.member, name, True)
+		comment_service.set_resolved(self.w.member, name, False)
+		comment_service.set_resolved(self.w.member, name, True)
+		modified = frappe.utils.get_datetime(frappe.db.get_value(COMMENT_DOCTYPE, name, "modified"))
+		self.assertEqual(modified.replace(microsecond=0), past.replace(microsecond=0))
+		thread = next(
+			t for t in comment_service.list_comments(self.w.member, self.w.board) if t["name"] == name
+		)
+		self.assertFalse(thread["edited"])
+
 	def test_someone_who_may_only_view_cannot_and_a_reply_cannot_be_resolved(self):
 		name = self.pin()
 		share_board(self.w.board, self.w.sharee, "view")

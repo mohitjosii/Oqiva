@@ -46,8 +46,8 @@ export function pointInObject(object, point, tolerance = 0) {
 	return tolerance > 0 && distanceToPolygon({ x, y }, polygon) <= tolerance
 }
 
-// A frame is picked by its name tag or its border, so the empty inside stays free for a marquee or
-// for pressing on the shapes in front of it.
+// A frame itself is its name tag and its border. Its empty inside picks it too, but only on a
+// double-click that meets nothing else (see the controller's sectionAt), so a selection box can start there.
 const FRAME_TAG = { height: 34, minWidth: 140, edge: 6 }
 function frameHit(x, y, w, h, tolerance, name = "") {
 	const edge = Math.max(tolerance, FRAME_TAG.edge)

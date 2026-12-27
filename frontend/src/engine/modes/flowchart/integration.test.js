@@ -210,6 +210,17 @@ describe("the commands", () => {
 		expect(nodes()).toHaveLength(4)
 	})
 
+	it("deleting two steps is one undo step", async () => {
+		store.select(["p", "e"])
+		await run("fl.delete")
+		expect(node("p")).toBeNull()
+		expect(node("e")).toBeNull()
+		store.undo()
+		expect(node("p")).not.toBeNull()
+		expect(node("e")).not.toBeNull()
+		expect(edges()).toHaveLength(4)
+	})
+
 	it("deleting every step removes the chart after asking", async () => {
 		store.select(nodes().map((n) => n.id))
 		await run("fl.delete")
@@ -217,6 +228,18 @@ describe("the commands", () => {
 		store.undo()
 		expect(store.charts.value).toHaveLength(1)
 		expect(nodes()).toHaveLength(4)
+	})
+
+	it("a whole chart picked with a step of another chart deletes both", async () => {
+		await run("fl.new")
+		const fresh = store.charts.value.find((c) => c.id !== "c")
+		const freshNodes = store.nodesOfChart(fresh.id)
+		store.select([...nodes().map((n) => n.id), freshNodes[0].id])
+		await run("fl.delete")
+		expect(store.getChart("c")).toBeFalsy()
+		// the other chart lost the picked step (or went whole if that was its only step)
+		const left = store.getChart(fresh.id) ? store.nodesOfChart(fresh.id).length : 0
+		expect(left).toBe(freshNodes.length - 1)
 	})
 
 	it("makes a separate new chart below the rest", async () => {
@@ -723,7 +746,7 @@ describe("selecting several at once", () => {
 		expect(store.selectedFlowEdges()).toHaveLength(4)
 	})
 
-	it("shapes win over diagram parts when a marquee catches both", () => {
+	it("a marquee over shapes and steps picks both, so nothing drawn around is left behind", () => {
 		store.addObjects(
 			[createObject("rectangle", { x: 700, y: 60, w: 80, h: 50 }, { theme: "ocean", z: 9 })],
 			{ select: false },
@@ -731,7 +754,7 @@ describe("selecting several at once", () => {
 		controller.pointerDown(press(1, 1))
 		controller.pointerMove(press(900, 900))
 		controller.pointerUp(press(900, 900))
-		expect(store.selectedFlowNodes()).toHaveLength(0)
+		expect(store.selectedFlowNodes().length).toBeGreaterThan(0)
 		expect(store.objects.value).toHaveLength(1)
 		expect(store.state.selection).toContain(store.objects.value[0].id)
 	})

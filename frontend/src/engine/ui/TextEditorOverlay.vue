@@ -138,11 +138,15 @@ function sync() {
 	gesture.set([{ id: session.id, patch: { text, ...(height ? { h: height } : {}) } }])
 }
 
+const TEXT_KINDS = new Set(["shape", "text", "note", "table"])
+
 function begin(id) {
 	if (props.store.getConnector(id)) return // a line's label has its own editor
 	const target = props.store.getObject(id)
 	if (target?.kind === "frame") return // a section's name has its own small editor
-	if (!target || state.value.readonly) {
+	// Only shapes, text boxes, notes and tables hold text: a picture, icon or pen stroke has none,
+	// and anything typed on it would be dropped when the board is saved.
+	if (!target || state.value.readonly || !TEXT_KINDS.has(target.kind)) {
 		state.value.editingId = null
 		return
 	}
@@ -210,8 +214,8 @@ function finish() {
 	} else if (target?.kind === "text" && empty) {
 		// An empty text box is not worth keeping. If it was only just created, forget it entirely.
 		gesture.cancel()
-		if (state.value.editingNew) props.store.discardLastStep()
-		else props.store.removeObjects([session.id], { label: "Delete empty text box" })
+		const forgotten = state.value.editingNew && props.store.discardCreation(session.id)
+		if (!forgotten) props.store.removeObjects([session.id], { label: "Delete empty text box" })
 	} else if (target) {
 		if (empty) text = null
 		const height = autoHeight({ ...target, text }, props.measure, text)

@@ -20,7 +20,8 @@ export const CANVAS_PRESETS = {
 	square: { label: "Square", width: 1080, height: 1080 },
 }
 
-export const GRID_SIZES = { dense: 16, sparse: 48 }
+// The dot grid always shows; older boards still carry one of these, which is kept but not used.
+const GRIDS = new Set(["dense", "sparse"])
 export const KNOWN_KINDS = new Set([
 	"shape",
 	"text",
@@ -339,7 +340,7 @@ export function sanitizeCanvas(canvas) {
 		mode: source.mode === "preset" ? "preset" : "infinite",
 		preset: CANVAS_PRESETS[source.preset] ? source.preset : base.preset,
 		background: isColor(source.background) ? source.background : null,
-		grid: source.grid in GRID_SIZES ? source.grid : "off",
+		grid: GRIDS.has(source.grid) ? source.grid : "off",
 		sketch: source.sketch === true,
 		doubleClick: DOUBLE_CLICK.has(source.doubleClick) ? source.doubleClick : "shape",
 	}

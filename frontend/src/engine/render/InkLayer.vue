@@ -3,6 +3,7 @@
 // left of the strokes an eraser is cutting, the eraser's tip and the laser pointer with its fading
 // trail. None of it is saved or exported. It sits above the objects and never takes a click.
 import { computed, onBeforeUnmount, ref, watch } from "vue"
+import { TRAIL_MS, laserTrail } from "../model/laserTrail"
 import { INKS, boardPoints, outlinePath } from "../model/strokes"
 
 const props = defineProps({
@@ -45,7 +46,7 @@ const marks = computed(() => {
 })
 
 // The laser: a trail that fades over TRAIL_MS, driven by the clock while there is one.
-const TRAIL_MS = 900
+const PEER_DELAY_MS = 90 // others' places arrive 20 times a second; shown this late, they glide
 const now = ref(performance.now())
 let frame = 0
 function tick() {
@@ -75,8 +76,11 @@ watch(
 			if (!peer.laser) continue
 			const trail = [...(peerTrails.value.get(peer.clientId)?.trail || [])]
 			const last = trail[trail.length - 1]
-			if (!last || last.x !== peer.laser.x || last.y !== peer.laser.y)
+			if (!last || last.x !== peer.laser.x || last.y !== peer.laser.y) {
+				// after a rest it sets off now, not from when it stopped
+				if (last && time - last.t > 150) trail.push({ ...last, t: time - 50 })
 				trail.push({ x: peer.laser.x, y: peer.laser.y, t: time })
+			}
 			next.set(peer.clientId, { color: peer.color, name: peer.name, trail: trail.slice(-60) })
 		}
 		peerTrails.value = next
@@ -84,43 +88,21 @@ watch(
 	},
 	{ deep: true, immediate: true },
 )
-const peerLasers = computed(() => {
-	const out = []
-	for (const [id, { color, name, trail }] of peerTrails.value) {
-		const live = trail.filter((p) => now.value - p.t < TRAIL_MS)
-		const segments = []
-		for (let i = 1; i < live.length; i++)
-			segments.push({
-				key: i,
-				x1: live[i - 1].x,
-				y1: live[i - 1].y,
-				x2: live[i].x,
-				y2: live[i].y,
-				opacity: Math.max(0, 1 - (now.value - live[i].t) / TRAIL_MS),
-			})
-		const head = trail[trail.length - 1]
-		out.push({ id, color, name, segments, head })
-	}
-	return out
-})
-
-const trail = computed(() => {
+const RADIUS_PX = 3.5
+const shape = (points, time) =>
+	laserTrail(points, time, { radius: RADIUS_PX / scale.value, step: 3 / scale.value })
+const peerLasers = computed(() =>
+	[...peerTrails.value].map(([id, { color, name, trail }]) => {
+		const time = now.value - PEER_DELAY_MS
+		const recent = trail.filter((p, i) => time - p.t < TRAIL_MS || i === trail.length - 1)
+		return { id, color, name, ...shape(recent, time) }
+	}),
+)
+const own = computed(() => {
 	const laser = state.value.laser
-	if (!laser) return []
-	const out = []
-	const pts = laser.trail
-	for (let i = 1; i < pts.length; i++) {
-		const age = (now.value - pts[i].t) / TRAIL_MS
-		out.push({
-			id: i,
-			x1: pts[i - 1].x,
-			y1: pts[i - 1].y,
-			x2: pts[i].x,
-			y2: pts[i].y,
-			opacity: Math.max(0, 1 - age),
-		})
-	}
-	return out
+	if (!laser) return null
+	const time = Math.max(now.value, laser.trail[laser.trail.length - 1]?.t ?? 0)
+	return shape([...laser.trail, { x: laser.x, y: laser.y, t: time }], time)
 })
 </script>
 
@@ -167,46 +149,22 @@ const trail = computed(() => {
 			data-testid="eraser-tip"
 		/>
 		<g v-for="peer in peerLasers" :key="peer.id" data-testid="peer-laser">
-			<line
-				v-for="seg in peer.segments"
-				:key="seg.key"
-				:x1="seg.x1"
-				:y1="seg.y1"
-				:x2="seg.x2"
-				:y2="seg.y2"
-				:stroke="peer.color"
-				stroke-linecap="round"
-				:stroke-width="6 / scale"
-				:opacity="seg.opacity"
-			/>
+			<path :d="peer.d" :fill="peer.color" opacity="0.75" />
 			<circle
 				v-if="peer.head"
 				:cx="peer.head.x"
 				:cy="peer.head.y"
-				:r="7 / scale"
+				:r="6 / scale"
 				:fill="peer.color"
-				fill-opacity="0.85"
 			/>
 		</g>
 		<template v-if="state.laser">
-			<line
-				v-for="seg in trail"
-				:key="seg.id"
-				:x1="seg.x1"
-				:y1="seg.y1"
-				:x2="seg.x2"
-				:y2="seg.y2"
-				stroke="#EF4444"
-				stroke-linecap="round"
-				:stroke-width="6 / scale"
-				:opacity="seg.opacity"
-			/>
+			<path :d="own.d" fill="#EF4444" opacity="0.75" data-testid="laser-trail" />
 			<circle
 				:cx="state.laser.x"
 				:cy="state.laser.y"
-				:r="7 / scale"
+				:r="6 / scale"
 				fill="#EF4444"
-				fill-opacity="0.85"
 				data-testid="laser-dot"
 			/>
 		</template>

@@ -275,7 +275,16 @@ export async function runFlowCommand(store, command, host = {}) {
 		}
 		case "fl.nav": {
 			const node = only(store)
-			if (!node) return false
+			if (!node) {
+				// Several steps at once have no "next" one: the arrows nudge them, as they do shapes.
+				const step = command.big ? 10 : 1
+				const [dx, dy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[
+					command.direction
+				]
+				return store.selectedFlowNodes().length
+					? store.moveBy(state.selection, dx * step, dy * step, { coalesce: "nudge" })
+					: false
+			}
 			const { chart, nodes, edges } = chartOf(store, node.chartId)
 			const forward = chart.direction === "LR" ? "right" : "down"
 			const back = chart.direction === "LR" ? "left" : "up"
@@ -310,16 +319,25 @@ async function deleteSelected(store, host) {
 	// Deleting every step of a chart removes the chart.
 	const byChart = new Map()
 	for (const n of nodes) byChart.set(n.chartId, [...(byChart.get(n.chartId) || []), n.id])
-	for (const [chartId, ids] of byChart) {
-		if (ids.length === store.nodesOfChart(chartId).length) {
-			if (host.ask && !(await host.ask("Delete this whole flowchart?"))) return false
-			return removeChart(store, chartId)
-		}
-	}
+	const whole = [...byChart].filter(
+		([chartId, ids]) => ids.length === store.nodesOfChart(chartId).length,
+	)
 	let ok = false
+	if (whole.length) {
+		const message =
+			whole.length > 1
+				? `Delete ${whole.length} whole flowcharts?`
+				: "Delete this whole flowchart?"
+		if (host.ask && !(await host.ask(message))) return false
+	}
+	// Everything below is one Delete, so one Ctrl+Z brings all of it back.
+	const mark = store.historyMark()
+	for (const [chartId] of whole) ok = removeChart(store, chartId) || ok
+	const gone = new Set(whole.map(([chartId]) => chartId))
 	const picked = [...store.state.selection]
 	let working = new Map()
 	for (const n of nodes) {
+		if (gone.has(n.chartId)) continue
 		const { chart, nodes: all, edges } = working.get(n.chartId) || chartOf(store, n.chartId)
 		const change = ops.removeNode(all, edges, n.id, { reconnect: true })
 		if (!change) continue
@@ -332,7 +350,7 @@ async function deleteSelected(store, host) {
 			}) || ok
 	}
 	for (const e of lines) {
-		if (!store.getFlowEdge(e.id)) continue
+		if (gone.has(e.chartId) || !store.getFlowEdge(e.id)) continue
 		const { edges } = chartOf(store, e.chartId)
 		ok =
 			applyFlowChange(store, e.chartId, ops.removeEdge(edges, e.id), {
@@ -340,6 +358,7 @@ async function deleteSelected(store, host) {
 				selectUndo: picked,
 			}) || ok
 	}
+	store.mergeHistory(mark, "Delete")
 	if (ok) store.select([])
 	return ok
 }

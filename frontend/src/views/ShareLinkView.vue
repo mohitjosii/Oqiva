@@ -63,7 +63,7 @@ onMounted(async () => {
 </script>
 
 <template>
-	<div class="flex h-screen flex-col bg-surface-gray-1">
+	<div class="relative isolate flex h-screen flex-col bg-surface-gray-1">
 		<div
 			v-if="state === 'loading'"
 			class="flex flex-1 items-center justify-center"
@@ -93,16 +93,24 @@ onMounted(async () => {
 		</div>
 		<template v-else-if="state === 'viewing' && host">
 			<header
-				class="flex items-center gap-2 border-b border-outline-gray-2 bg-surface-white px-3 py-2"
+				class="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start justify-between gap-2"
 			>
-				<span
-					class="truncate text-sm font-medium text-ink-gray-9"
-					data-testid="shared-title"
-					>{{ shared.title }}</span
+				<div
+					class="pointer-events-auto flex h-12 min-w-0 items-center gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 shadow-md px-3"
 				>
-				<span class="text-xs text-ink-gray-5">View only</span>
-				<div class="flex-1" />
-				<Button label="Sign in" variant="subtle" @click="signIn" />
+					<span
+						class="truncate text-sm font-medium text-ink-gray-9"
+						data-testid="shared-title"
+						>{{ shared.title }}</span
+					>
+					<span class="shrink-0 text-xs text-ink-gray-5">View only</span>
+				</div>
+				<div
+					class="pointer-events-auto flex h-12 shrink-0 items-center gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 shadow-md"
+				>
+					<div id="board-actions" class="flex items-center gap-1" />
+					<Button label="Sign in" variant="subtle" @click="signIn" />
+				</div>
 			</header>
 			<main class="relative min-h-0 flex-1" data-testid="shared-board">
 				<BoardEditor :host="host" />

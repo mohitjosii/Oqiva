@@ -53,6 +53,9 @@ const RECOVERY = {
 const prepared = computed(() => {
 	const loaded = content.data.value
 	if (!loaded) return null
+	// The board this editor belongs to, fixed now: the editor's last save runs after the route has
+	// moved on (to Home, or to another board), and must still go to this board.
+	const boardId = boardName.value
 	if (loaded.recovery) return { recovery: loaded.recovery }
 	try {
 		const { document } = parseDocument(loaded.document)
@@ -65,17 +68,17 @@ const prepared = computed(() => {
 				api: {
 					save: ({ document: json, crdtState, baseRevision, saveId, resync }) =>
 						api("board.save_document", {
-							board: boardName.value,
+							board: boardId,
 							document: json,
 							base_revision: baseRevision,
 							save_id: saveId,
 							crdt_state: crdtState,
 							resync: resync ? 1 : 0,
 						}),
-					getRevision: () => api("board.get_revision", { board: boardName.value }),
+					getRevision: () => api("board.get_revision", { board: boardId }),
 				},
 				collab: {
-					board: boardName.value,
+					board: boardId,
 					state: loaded.crdt_state || "",
 					socket: getSocket(),
 					user: {
@@ -83,14 +86,14 @@ const prepared = computed(() => {
 						name: session.user.full_name || session.user.name,
 						image: session.user.user_image,
 					},
-					fetchState: () => api("board.get_crdt_state", { board: boardName.value }),
+					fetchState: () => api("board.get_crdt_state", { board: boardId }),
 				},
 				// AI diagrams: the server queues the job and the answer comes back as a live event (and can
 				// be fetched, in case the live link is down).
 				ai: {
 					status: () => api("ai.status"),
 					generate: (prompt, kind) =>
-						api("ai.generate_diagram", { prompt, kind, board: boardName.value }),
+						api("ai.generate_diagram", { prompt, kind, board: boardId }),
 					result: (requestId) => api("ai.result", { request_id: requestId }),
 					onResult: (handler) => {
 						const socket = getSocket()
@@ -103,17 +106,17 @@ const prepared = computed(() => {
 						if (text.trim().length < 2) return []
 						const found = await api("search.query", { text })
 						return found.boards
-							.filter((b) => b.name !== boardName.value)
+							.filter((b) => b.name !== boardId)
 							.map((b) => ({ name: b.name, title: b.title }))
 					},
 					openBoard: (board) => router.push({ name: "board", params: { board } }),
 				},
 				comments: {
-					list: () => api("comment.list_comments", { board: boardName.value }),
-					people: () => api("comment.people", { board: boardName.value }),
+					list: () => api("comment.list_comments", { board: boardId }),
+					people: () => api("comment.people", { board: boardId }),
 					add: ({ anchor_type, shape_id, x, y, content }) =>
 						api("comment.add_comment", {
-							board: boardName.value,
+							board: boardId,
 							content,
 							anchor_type,
 							shape_id,
@@ -127,40 +130,38 @@ const prepared = computed(() => {
 						api("comment.set_resolved", { comment, resolved: resolved ? 1 : 0 }),
 				},
 				images: {
-					upload: (file) =>
-						upload("board.upload_image", { board: boardName.value }, file),
+					upload: (file) => upload("board.upload_image", { board: boardId }, file),
 				},
 				thumbnails: {
-					save: (blob) =>
-						upload("board.save_thumbnail", { board: boardName.value }, blob),
+					save: (blob) => upload("board.save_thumbnail", { board: boardId }, blob),
 					// True once the board is known to have no picture yet (a board made from a
 					// template, a file or a copy has content but nobody has edited it).
 					missing: () => Boolean(board.data.value) && !board.data.value.thumbnail,
 				},
 				exports: {
 					prepare: (format, scope) =>
-						api("export.prepare", { board: boardName.value, format, scope }),
-					boardFile: () => api("export.board_file", { board: boardName.value }),
+						api("export.prepare", { board: boardId, format, scope }),
+					boardFile: () => api("export.board_file", { board: boardId }),
 				},
 				versions: {
-					list: () => api("version.list_versions", { board: boardName.value }),
+					list: () => api("version.list_versions", { board: boardId }),
 					get: (version_number) =>
-						api("version.get_version", { board: boardName.value, version_number }),
-					save: (label) => api("version.save_version", { board: boardName.value, label }),
+						api("version.get_version", { board: boardId, version_number }),
+					save: (label) => api("version.save_version", { board: boardId, label }),
 					label: (version_number, label) =>
 						api("version.label_version", {
-							board: boardName.value,
+							board: boardId,
 							version_number,
 							label,
 						}),
 					pin: (version_number, pinned) =>
 						api("version.pin_version", {
-							board: boardName.value,
+							board: boardId,
 							version_number,
 							pinned: pinned ? 1 : 0,
 						}),
 					beginRestore: (version_number) =>
-						api("version.begin_restore", { board: boardName.value, version_number }),
+						api("version.begin_restore", { board: boardId, version_number }),
 				},
 			},
 		}
@@ -186,7 +187,6 @@ function goBack() {
 }
 
 const caps = computed(() => board.data.value?.capabilities || {})
-const readonly = computed(() => !caps.value.can_edit)
 const access = computed(() => {
 	if (liveLevel.value !== null) return LEVEL_LABELS[liveLevel.value] || "No access"
 	if (caps.value.can_edit) return "Can edit"
@@ -222,70 +222,88 @@ const failed = computed(() => board.error.value || content.error.value)
 </script>
 
 <template>
-	<div class="flex h-screen flex-col bg-surface-gray-1">
+	<div class="relative isolate h-screen overflow-hidden bg-surface-gray-1">
+		<!-- (isolate above: what floats on the board stays under every menu and dialog) -->
+		<!-- Two small cards floating over the board, which has the whole screen to itself. -->
 		<header
-			class="flex items-center gap-2 border-b border-outline-gray-2 bg-surface-white px-3 py-2"
+			class="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start justify-between gap-2"
 			data-print="hide"
 		>
-			<Button icon="chevron-left" variant="ghost" title="Back to workspace" @click="goBack" />
-			<BoardTitle
-				v-if="board.data.value"
-				:title="board.data.value.title"
-				:editable="Boolean(caps.can_rename)"
-				@rename="rename"
-			/>
-			<div class="flex-1" />
 			<div
-				v-if="people.length"
-				class="flex items-center -space-x-1.5"
-				role="group"
-				aria-label="People on this board"
-				data-testid="presence"
+				class="pointer-events-auto flex h-12 min-w-0 items-center gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 shadow-md"
 			>
-				<span
-					v-for="person in people.slice(0, SHOWN_PEOPLE)"
-					:key="person.id || person.clientId"
-					class="rounded-full ring-2"
-					:style="{ '--tw-ring-color': person.color }"
-					:title="person.name"
-					data-testid="presence-person"
-				>
-					<Avatar :label="person.name" :image="person.image" size="md" />
-				</span>
-				<span
-					v-if="people.length > SHOWN_PEOPLE"
-					class="pl-3 text-xs text-ink-gray-6"
-					:title="
-						people
-							.slice(SHOWN_PEOPLE)
-							.map((p) => p.name)
-							.join(', ')
-					"
-					>+{{ people.length - SHOWN_PEOPLE }}</span
-				>
-			</div>
-			<SaveIndicator
-				v-if="prepared?.host"
-				:status="status.status"
-				:message="status.message"
-				:readonly="readonly"
-			/>
-			<NotificationBell />
-			<Button
-				v-if="caps.can_share"
-				label="Share"
-				icon-left="users"
-				variant="solid"
-				data-testid="share-button"
-				@click="showShare = true"
-			/>
-			<span class="max-[430px]:hidden">
-				<Badge
-					v-if="board.data.value"
-					:label="access"
-					:theme="caps.can_edit ? 'green' : 'gray'"
+				<Button
+					icon="chevron-left"
+					variant="ghost"
+					title="Back to workspace"
+					@click="goBack"
 				/>
-			</span>
+				<BoardTitle
+					v-if="board.data.value"
+					:title="board.data.value.title"
+					:editable="Boolean(caps.can_rename)"
+					@rename="rename"
+				/>
+			</div>
+			<div
+				class="pointer-events-auto flex h-12 shrink-0 items-center gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 shadow-md"
+			>
+				<div
+					v-if="people.length"
+					class="mx-1 flex items-center -space-x-1.5 max-sm:hidden"
+					role="group"
+					aria-label="People on this board"
+					data-testid="presence"
+				>
+					<span
+						v-for="person in people.slice(0, SHOWN_PEOPLE)"
+						:key="person.id || person.clientId"
+						class="rounded-full ring-2"
+						:style="{ '--tw-ring-color': person.color }"
+						:title="person.name"
+						data-testid="presence-person"
+					>
+						<Avatar :label="person.name" :image="person.image" size="md" />
+					</span>
+					<span
+						v-if="people.length > SHOWN_PEOPLE"
+						class="pl-3 text-xs text-ink-gray-6"
+						:title="
+							people
+								.slice(SHOWN_PEOPLE)
+								.map((p) => p.name)
+								.join(', ')
+						"
+						>+{{ people.length - SHOWN_PEOPLE }}</span
+					>
+				</div>
+				<SaveIndicator
+					v-if="prepared?.host"
+					class="px-1.5"
+					:status="status.status"
+					:message="status.message"
+					:readonly="access === LEVEL_LABELS.view"
+				/>
+				<!-- the open board puts Comments, History and Export here -->
+				<div id="board-actions" class="flex items-center gap-1" />
+				<NotificationBell />
+				<Button
+					v-if="caps.can_share"
+					label="Share"
+					icon-left="users"
+					variant="solid"
+					data-testid="share-button"
+					@click="showShare = true"
+				/>
+				<Badge
+					v-if="
+						board.data.value && ![LEVEL_LABELS.edit, LEVEL_LABELS.view].includes(access)
+					"
+					class="max-[430px]:hidden"
+					:label="access"
+					theme="gray"
+				/>
+			</div>
 		</header>
 
 		<ShareDialog
@@ -296,7 +314,7 @@ const failed = computed(() => board.error.value || content.error.value)
 
 		<div
 			v-if="status.status === 'conflict'"
-			class="flex items-center gap-3 border-b border-outline-amber-2 bg-surface-amber-1 px-4 py-2 text-sm text-ink-gray-8"
+			class="absolute left-1/2 top-[4.5rem] z-20 flex w-[min(40rem,calc(100%-1.5rem))] -translate-x-1/2 items-center gap-3 rounded-xl border border-outline-amber-2 bg-surface-amber-1 px-4 py-2 text-sm text-ink-gray-8 shadow-md"
 			role="alert"
 		>
 			<FeatherIcon
@@ -312,7 +330,7 @@ const failed = computed(() => board.error.value || content.error.value)
 		</div>
 		<div
 			v-else-if="status.status === 'error'"
-			class="flex items-center gap-3 border-b border-outline-red-1 bg-surface-red-1 px-4 py-2 text-sm text-ink-gray-8"
+			class="absolute left-1/2 top-[4.5rem] z-20 flex w-[min(40rem,calc(100%-1.5rem))] -translate-x-1/2 items-center gap-3 rounded-xl border border-outline-red-1 bg-surface-red-1 px-4 py-2 text-sm text-ink-gray-8 shadow-md"
 			role="alert"
 		>
 			<FeatherIcon
@@ -323,7 +341,7 @@ const failed = computed(() => board.error.value || content.error.value)
 			<span class="flex-1">Your latest changes are not saved yet. {{ status.message }}</span>
 		</div>
 
-		<main class="relative min-h-0 flex-1">
+		<main class="relative h-full">
 			<div v-if="failed" class="flex h-full items-center justify-center p-6">
 				<ErrorState :error="failed" @retry="() => open(boardName)" />
 			</div>

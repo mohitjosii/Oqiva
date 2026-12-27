@@ -227,15 +227,15 @@ await step("zooms at the cursor with ctrl and the wheel, and pans with the wheel
 	await page.keyboard.press("Shift+1")
 })
 
-await step("shows the grid and a preset page from the canvas settings", async () => {
-	await page.getByRole("button", { name: "Canvas settings" }).click()
-	await page.getByRole("menuitem", { name: "Dense grid" }).click()
+await step("the dot grid is always there, at any zoom, with nothing to set", async () => {
 	await page.locator('[data-testid="grid"]').waitFor()
-	await page.getByRole("button", { name: "Canvas settings" }).click()
-	await page.getByRole("menuitem", { name: /A4 portrait/ }).click()
-	await shot(page, "e7-a4-grid")
-	await page.getByRole("button", { name: "Canvas settings" }).click()
-	await page.getByRole("menuitem", { name: "Infinite canvas" }).click()
+	const spacing = () => page.locator("#oqiva-grid").evaluate((el) => Number(el.getAttribute("width")))
+	assert.equal(await page.getByRole("button", { name: "Canvas settings" }).count(), 0)
+	for (let i = 0; i < 12; i++) await page.keyboard.press("Control+-")
+	await page.waitForTimeout(300)
+	assert.ok((await spacing()) >= 14, "the dots never run together")
+	await shot(page, "e7-grid")
+	await page.keyboard.press("Shift+1")
 })
 
 await step("saves on its own, and a reload brings everything back", async () => {
@@ -336,7 +336,7 @@ await step("a view-only user can look around but not change anything", async () 
 	if ((await view.locator('[data-testid="objects"] > g').count()) !== mounted) throw new Error("a view-only user changed the board")
 	if ((await view.locator('[data-testid="text-editor"]').count()) !== 0) throw new Error("a view-only user could edit text")
 	if ((await view.locator("[data-handle]").count()) !== 0) throw new Error("a view-only user was offered resize handles")
-	if (!(await view.getByRole("button", { name: "Shapes" }).isDisabled())) throw new Error("the shapes tool was not disabled")
+	if (await view.getByRole("button", { name: "Shapes" }).count()) throw new Error("a viewer was offered the shapes tool")
 	await shot(view, "e12-view-only")
 	problems.push(...viewer.problems.filter((p) => !p.includes("404")))
 })

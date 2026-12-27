@@ -1,11 +1,10 @@
 <script setup>
-import { useSmallScreen } from "./useSmallScreen"
 // The Export button at the top right of the board: the whole board or just the selection, as
 // a picture, SVG or PDF, or sent to the printer.
-import { Button, Dropdown } from "frappe-ui"
+import { Dropdown } from "frappe-ui"
 import { computed } from "vue"
+import ToolButton from "./ToolButton.vue"
 
-const small = useSmallScreen()
 const props = defineProps({ store: { type: Object, required: true } })
 const emit = defineEmits(["export"])
 
@@ -51,24 +50,15 @@ const options = computed(() => [
 </script>
 
 <template>
-	<div
-		class="absolute right-4 top-3 z-10"
-		data-print="hide"
-		@pointerdown.stop
-		@dblclick.stop
-		@wheel.stop
-	>
+	<Teleport to="#board-actions">
 		<Dropdown :options="options" placement="right">
-			<Button
-				:label="small ? undefined : 'Export'"
-				icon-left="download"
-				variant="subtle"
-				:loading="state.exporting"
-				:disabled="state.exporting"
+			<ToolButton
+				icon="download"
 				title="Export or print this board"
-				aria-label="Export or print this board"
+				:disabled="state.exporting"
+				:aria-busy="state.exporting"
 				data-testid="export-button"
 			/>
 		</Dropdown>
-	</div>
+	</Teleport>
 </template>

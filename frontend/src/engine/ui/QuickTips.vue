@@ -1,54 +1,7 @@
 <script setup>
-// A short card of the things worth knowing on a first board. It opens by itself once on an empty board
-// (and never again once dismissed), or whenever someone asks for it from the help menu.
-import { computed, onMounted, ref, watch } from "vue"
-
-const props = defineProps({
-	modelValue: { type: Boolean, default: false },
-	store: { type: Object, required: true },
-})
+// A short card of the things worth knowing on a first board, opened from the help menu.
+defineProps({ modelValue: { type: Boolean, default: false } })
 const emit = defineEmits(["update:modelValue"])
-
-const KEY = "oqiva.tipsSeen"
-function seen() {
-	try {
-		return window.localStorage.getItem(KEY) === "1"
-	} catch {
-		return false
-	}
-}
-function remember() {
-	try {
-		window.localStorage.setItem(KEY, "1")
-	} catch {
-		// private mode: the tips may come back next time, which is harmless
-	}
-}
-
-const empty = computed(
-	() =>
-		!props.store.objects.value.length &&
-		!props.store.connectors.value.length &&
-		!props.store.maps.value.length &&
-		!props.store.charts.value.length,
-)
-const editor = computed(() => !props.store.state.readonly)
-const auto = ref(false) // opened on its own (an empty board, first time)
-
-onMounted(() => {
-	if (editor.value && empty.value && !seen()) auto.value = true
-})
-// the first thing added to the board puts the card away
-watch(empty, (isEmpty) => {
-	if (!isEmpty && auto.value) auto.value = false
-})
-
-const open = computed(() => props.modelValue || auto.value)
-function close() {
-	remember()
-	auto.value = false
-	emit("update:modelValue", false)
-}
 
 const TIPS = [
 	["Add something", "Pick a shape from the bar at the bottom, then click or drag on the board."],
@@ -62,8 +15,8 @@ const TIPS = [
 
 <template>
 	<aside
-		v-if="open"
-		class="absolute bottom-16 left-4 z-20 w-72 rounded-xl border border-outline-gray-2 bg-surface-white p-4 text-sm shadow-xl max-md:bottom-24 max-md:left-3 max-md:w-[calc(100%-1.5rem)]"
+		v-if="modelValue"
+		class="absolute bottom-32 right-3 z-20 w-72 rounded-xl border border-outline-gray-2 bg-surface-white p-4 text-sm shadow-xl lg:bottom-20"
 		role="dialog"
 		aria-label="Quick tips"
 		data-testid="quick-tips"
@@ -82,7 +35,7 @@ const TIPS = [
 			type="button"
 			class="mt-3 rounded-md bg-surface-gray-7 px-3 py-1.5 text-sm text-ink-white hover:bg-surface-gray-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
 			data-testid="tips-close"
-			@click="close"
+			@click="emit('update:modelValue', false)"
 		>
 			Got it
 		</button>

@@ -177,7 +177,16 @@ const menu = computed(() => [
 					@click="newBoard"
 				/>
 			</EmptyState>
-			<BoardGrid v-else :boards="list.boards.value" @action="actions.run" />
+			<template v-else>
+				<BoardGrid :boards="list.boards.value" @action="actions.run" />
+				<div v-if="list.hasMore.value" class="mt-6 flex justify-center">
+					<Button
+						label="Load more"
+						:loading="list.loading.value"
+						@click="list.loadMore"
+					/>
+				</div>
+			</template>
 
 			<ProjectDialog
 				v-model="showEdit"

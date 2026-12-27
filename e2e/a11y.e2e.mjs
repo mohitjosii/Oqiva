@@ -10,6 +10,10 @@ import { BASE, credentials, finish, launch, signedIn, step } from "./lib.mjs"
 const creds = credentials()
 const browser = await launch()
 const A = await signedIn(browser, creds.a)
+// AI is off on a test site, which hides its button: say it is on, so its dialog is checked too.
+await A.page.route("**/api/method/oqiva.api.ai.status*", (route) =>
+	route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ message: { available: true } }) }),
+)
 const page = A.page
 const stamp = Date.now().toString(36)
 let board
@@ -161,7 +165,7 @@ await step("the canvas has a name and a keyboard way in", async () => {
 for (const [label, open, root] of [
 	["Share", async () => page.getByRole("button", { name: /Share/ }).first().click(), "dialog"],
 	["Keyboard shortcuts", async () => { await page.getByTestId("help-button").click(); await page.getByRole("menuitem", { name: /Keyboard shortcuts/ }).click() }, "dialog"],
-	["Create with AI", async () => page.getByTestId("ai-tool").click(), "dialog"],
+	["Create with AI", async () => { await page.getByTestId("insert-button").click(); await page.getByTestId("ai-tool").click() }, "dialog"],
 ]) {
 	await step(`dialog "${label}": has a role and name, takes focus, keeps it, closes with Escape and gives focus back`, async () => {
 		await page.keyboard.press("Escape")

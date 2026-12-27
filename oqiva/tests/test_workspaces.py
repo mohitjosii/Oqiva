@@ -18,6 +18,34 @@ class TestPersonalWorkspace(IntegrationTestCase):
 		self.assertEqual(workspace_service.ensure_personal_workspace(user), first)
 		row = frappe.db.get_value("Oqiva Workspace", first, ["owner_user", "personal_of"], as_dict=True)
 		self.assertEqual((row.owner_user, row.personal_of), (user, user))
+
+	def test_namesakes_on_their_first_visit_at_once(self):
+		"""Edge: two people of the same name both picked the same free slug; each gets a workspace."""
+		one, two = make_user("twin1@oqiva.test"), make_user("twin2@oqiva.test")
+		with patch.object(workspace_service, "_free_slug", return_value="twin-s-workspace"):
+			first = workspace_service.ensure_personal_workspace(one)
+			second = workspace_service.ensure_personal_workspace(two)
+		self.assertTrue(first and second)
+		self.assertNotEqual(first, second)
+		self.assertEqual(frappe.db.get_value("Oqiva Workspace", second, "personal_of"), two)
+		self.assertEqual([w["name"] for w in workspace_service.list_for_user(two)], [second])
+
+	def test_two_tabs_on_a_first_visit(self):
+		"""Edge: the other tab made the workspace after this one looked; this one uses it."""
+		user = make_user("tabs@oqiva.test")
+		first = workspace_service.ensure_personal_workspace(user)
+		real = frappe.db.get_value
+		looked = []
+
+		def blind_once(doctype, *args, **kwargs):
+			if doctype == "Oqiva Workspace" and not looked:
+				looked.append(1)
+				return None
+			return real(doctype, *args, **kwargs)
+
+		with patch.object(frappe.db, "get_value", side_effect=blind_once):
+			self.assertEqual(workspace_service.ensure_personal_workspace(user), first)
+		self.assertEqual(frappe.db.count("Oqiva Workspace", {"personal_of": user}), 1)
 		self.assertEqual(frappe.db.count("Oqiva Workspace", {"personal_of": user}), 1)
 
 	def test_second_personal_workspace_is_refused_by_the_database(self):

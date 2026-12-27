@@ -7,7 +7,7 @@ import { isTypingTarget } from "../interaction/keymap"
 import { connectorPath, pathBounds, resolveConnectors } from "../geometry/connectors"
 import { visibleRect } from "../geometry/viewport"
 import { createConnector, createObject, createTable } from "../model/factories"
-import { GRID_SIZES, pageSize } from "../model/schema"
+import { pageSize } from "../model/schema"
 import ConnectorView from "./ConnectorView.vue"
 import ShapeView from "./ShapeView.vue"
 import SelectionOverlay from "./SelectionOverlay.vue"
@@ -20,7 +20,7 @@ const props = defineProps({
 	controller: { type: Object, required: true },
 	fonts: { type: Number, default: 0 },
 })
-const emit = defineEmits(["files"])
+const emit = defineEmits(["files", "menu"])
 
 const root = ref(null)
 const state = computed(() => props.store.state)
@@ -30,7 +30,9 @@ const viewport = computed(() => state.value.viewport)
 const DETAIL_SCALE = 0.35 // below this the shapes are drawn without text
 const CULL_MARGIN_PX = 120
 const PAGE_BG = "#e9ebef"
+const CANVAS_BG = "#f5f5f5" // the infinite board, unless it was given a colour of its own
 const GRID_DOT = "#c3c8d0"
+const GRID_SPACING = 20
 
 let observer = null
 let frame = 0
@@ -109,16 +111,17 @@ const worldTransform = computed(
 const detail = computed(() => viewport.value.scale >= DETAIL_SCALE)
 const preset = computed(() => canvas.value.mode === "preset")
 const page = computed(() => pageSize(canvas.value))
-const pageFill = computed(() => canvas.value.background || "#ffffff")
+const pageFill = computed(() => canvas.value.background || (preset.value ? "#ffffff" : CANVAS_BG))
 
+// The dots are always there. Zoomed far out, only every second (fourth, eighth…) one is drawn, so
+// they never run together.
 const gridSpacing = computed(() => {
-	const base = GRID_SIZES[canvas.value.grid]
-	const spacing = base ? base * viewport.value.scale : 0
-	return spacing >= 5 ? spacing : 0
+	let spacing = GRID_SPACING * viewport.value.scale
+	while (spacing < 14) spacing *= 2
+	return spacing
 })
 // In a preset canvas the grid covers only the page; otherwise it fills the screen.
 const gridArea = computed(() => {
-	if (!gridSpacing.value) return null
 	if (!preset.value) return { x: 0, y: 0, width: "100%", height: "100%" }
 	const s = viewport.value.scale
 	return {
@@ -164,13 +167,36 @@ const cursor = computed(() => props.controller.cursor)
 // themselves, and rich text, still take it as usual.
 function keepFocus(event) {
 	const target = event.target
-	if (!isTypingTarget(target) && !target.closest?.("[contenteditable]")) event.preventDefault()
+	if (isTypingTarget(target) || target.closest?.("[contenteditable]")) return
+	event.preventDefault()
+	// A menu of the selection bar left open would keep the keyboard (Delete, Ctrl+Z) for itself:
+	// pressing the board closes it, as Escape would.
+	// (A press inside such a layer, the flowchart's type picker for one, is a choice in it: left alone.)
+	if (
+		!target.closest?.("[data-dismissable-layer]") &&
+		document.querySelector('[data-dismissable-layer][data-state="open"]')
+	)
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+	// A side field (a link address, a note, a font size) or a button loses the focus when the board is
+	// pressed: otherwise Delete, Ctrl+Z, Enter and Tab keep going to it and the board seems to ignore
+	// them.
+	const active = document.activeElement
+	const s = state.value
+	if (active && active !== document.body && !s.editingId && !s.editingNodeId && !s.editingFlowId)
+		active.blur()
 }
 
 function pointerDown(event) {
 	if (event.button === 1) event.preventDefault()
 	root.value.setPointerCapture?.(event.pointerId)
 	props.controller.pointerDown(event)
+}
+// Right-click, or a long press on a touch screen. Text being typed keeps the browser's own menu
+// (paste, spelling).
+function contextMenu(event) {
+	if (isTypingTarget(event.target) || event.target.closest?.("[contenteditable]")) return
+	event.preventDefault()
+	emit("menu", event)
 }
 function drop(event) {
 	const files = [...(event.dataTransfer?.files || [])]
@@ -199,14 +225,13 @@ function pointerUp(event) {
 		@pointercancel="controller.pointerCancel($event)"
 		@dblclick="controller.doubleClick($event)"
 		@wheel.prevent="controller.wheel($event)"
-		@contextmenu.prevent
+		@contextmenu="contextMenu"
 		@dragover.prevent
 		@drop.prevent="drop"
 	>
 		<svg class="absolute inset-0 h-full w-full" xmlns="http://www.w3.org/2000/svg">
 			<defs>
 				<pattern
-					v-if="gridSpacing"
 					id="oqiva-grid"
 					patternUnits="userSpaceOnUse"
 					:width="gridSpacing"
@@ -227,7 +252,6 @@ function pointerUp(event) {
 				/>
 			</g>
 			<rect
-				v-if="gridArea"
 				v-bind="gridArea"
 				fill="url(#oqiva-grid)"
 				pointer-events="none"
