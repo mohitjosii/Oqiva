@@ -203,6 +203,13 @@ const hintFrame = computed(() => {
 	return frame ? toPoints(corners(frame)) : null
 })
 
+// The section whose border or name is under the pointer, lightly outlined: a click there picks it.
+const hoverSection = computed(() => {
+	const { hoverSection: id, selection } = state.value
+	const frame = id && !selection.includes(id) ? props.store.getObject(id) : null
+	return frame ? toPoints(corners(frame)) : null
+})
+
 // Other people: where their pointers are, and what they have selected, in their colours.
 const peerPointers = computed(() =>
 	state.value.peers
@@ -252,6 +259,16 @@ const marquee = computed(() => {
 
 <template>
 	<g data-testid="selection-overlay">
+		<polygon
+			v-if="hoverSection"
+			:points="hoverSection"
+			fill="none"
+			:stroke="ACCENT"
+			stroke-width="1.5"
+			stroke-opacity="0.6"
+			pointer-events="none"
+			data-testid="section-hover"
+		/>
 		<polygon
 			v-if="hintFrame"
 			:points="hintFrame"

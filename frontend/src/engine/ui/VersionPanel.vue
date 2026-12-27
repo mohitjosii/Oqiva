@@ -107,7 +107,7 @@ const close = () => (state.value.versionsOpen = false)
 <template>
 	<aside
 		v-if="state.versionsOpen"
-		class="absolute bottom-40 right-4 top-14 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
+		class="absolute bottom-32 right-3 top-[4.5rem] lg:bottom-20 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
 		aria-label="Version history"
 		data-testid="version-panel"
 		data-print="hide"

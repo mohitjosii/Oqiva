@@ -7,13 +7,7 @@ import { handlePoint, rotationFor } from "../geometry/resize"
 import { CanvasController } from "./controller"
 import { commandFor, SHORTCUTS } from "./keymap"
 import { runAction } from "./actions"
-import {
-	clearClipboard,
-	copySelection,
-	cutSelection,
-	hasClipboard,
-	pasteClipboard,
-} from "./clipboard"
+import { clearClipboard, copySelection, hasClipboard, pasteClipboard } from "./clipboard"
 import { runCommand } from "./commands"
 import { fitView, setViewport, zoomIn, zoomOut, zoomTo } from "./view"
 
@@ -904,7 +898,7 @@ describe("clipboard", () => {
 
 	it("cuts: the original goes in one step, and the paste brings it back", () => {
 		store.select(["a"])
-		expect(cutSelection(store)).toBe(true)
+		expect(runCommand(store, controller, { name: "cut" })).toBe(true)
 		expect(store.getObject("a")).toBeNull()
 		const [id] = pasteClipboard(store)
 		expect(store.getObject(id).x).toBe(110)

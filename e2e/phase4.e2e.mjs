@@ -33,7 +33,9 @@ const poll = async (check, what, ms = 8000) => {
 const expectCount = (locator, n, what) => poll(async () => (await locator.count()) === n, `${n} ${what}`)
 const saved = () => poll(async () => /Saved|View only/.test(await status.innerText()), "Saved")
 const at = (x, y) => ({ x: origin.x + x, y: origin.y + y })
-const use = async (menu) => {
+const MORE = ["Arrange", "Align", "Space and size", "Rotate and flip", "Transparency", "Corner radius"]
+const use = async (name) => {
+	const menu = MORE.includes(name) ? "More" : name // the rarer options share one menu
 	const body = page.getByTestId(`menu-body-${menu}`)
 	if (!(await body.isVisible().catch(() => false))) await page.getByTestId(`menu-${menu}`).click()
 	await body.waitFor()
@@ -313,7 +315,7 @@ await step("a line's own options show alone: colour, geometry, arrowheads", asyn
 	await page.mouse.click(at(0, 0).x, at(0, 0).y)
 	await use("Line")
 	await tile("geometry-elbow").waitFor()
-	assert.equal(await page.getByTestId("menu-Align").count(), 0)
+	assert.equal(await tile("align-left").count(), 0)
 	assert.equal(await page.getByTestId("menu-Fill").count(), 0, "a line has no fill")
 	await use("Line")
 	await tile("geometry-elbow").click()
@@ -332,10 +334,12 @@ await step("the format painter copies one shape's look onto another", async () =
 	await page.mouse.click(at(0, -300).x, at(0, -300).y)
 	await done()
 	await page.mouse.click(at(-200, 0).x, at(-200, 0).y) // the pink shape
+	await use("More")
 	await tile("painter").click()
 	await done()
 	await page.mouse.click(at(200, 0).x, at(200, 0).y) // the right shape
 	await poll(async () => (await shapes.nth(1).locator("rect").first().getAttribute("fill")) === "#FEE2E2", "the copied fill")
+	await use("More")
 	await poll(async () => (await page.getByTestId("tile-painter").getAttribute("aria-pressed")) !== "true", "the painter to be put down")
 })
 

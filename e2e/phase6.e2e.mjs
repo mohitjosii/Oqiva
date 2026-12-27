@@ -78,7 +78,7 @@ await step("the toolbar still has no overlapping buttons", async () => {
 			return { title: el.title, x: r.x, y: r.y, w: r.width, h: r.height }
 		}),
 	)
-	assert.ok(boxes.length >= 14, `found ${boxes.length} buttons`)
+	assert.ok(boxes.length >= 13, `found ${boxes.length} buttons`)
 	for (let i = 0; i < boxes.length; i++)
 		for (let j = i + 1; j < boxes.length; j++) {
 			const a = boxes[i]
@@ -186,9 +186,37 @@ await step("a frame is a named section that can be jumped to", async () => {
 	await page.locator('[data-testid="frame-name"]').press("Tab")
 	await poll(async () => (await page.locator('[data-testid="objects"]').textContent()).includes("Plan"), "the section name drawn")
 	await page.keyboard.press("Escape")
-	await page.locator('[data-testid="sections-button"]').click()
+	await page.getByTestId("zoom-level").click()
 	await page.getByRole("menuitem", { name: "Plan" }).click()
 	await shot(page, "p6-4-frame")
+})
+
+await step("a double-click anywhere in a section picks it, one click does not, and a drag then moves it", async () => {
+	await done()
+	await page.keyboard.press("Escape")
+	await page.keyboard.press("Shift+1")
+	await page.waitForTimeout(400)
+	const section = page.locator('[data-testid="objects"] > g').filter({ hasText: "Plan" }).first()
+	const b = await section.boundingBox()
+	const [x, y] = [b.x + b.width / 2, b.y + b.height * 0.6]
+	await page.mouse.move(b.x + b.width / 2, b.y + b.height - 1) // its border
+	await page.getByTestId("section-hover").waitFor()
+	await shot(page, "p6-4b-section-hover")
+	await page.mouse.dblclick(x, y)
+	await page.getByTestId("tile-delete").waitFor()
+	await shot(page, "p6-4c-section-double-click")
+	await page.keyboard.press("Escape")
+	await page.getByTestId("tile-delete").waitFor({ state: "detached" })
+	await page.waitForTimeout(600) // not a double-click with the one before
+	await page.mouse.click(x, y)
+	await page.waitForTimeout(600)
+	assert.equal(await page.getByTestId("tile-delete").count(), 0, "one click does not pick it")
+	await page.mouse.dblclick(x, y)
+	await page.getByTestId("tile-delete").waitFor()
+	await drag({ x, y }, { x: x - 60, y })
+	const after = await section.boundingBox()
+	assert.ok(Math.abs(after.x - (b.x - 60)) < 10, `moved from ${b.x} to ${after.x}`)
+	await page.keyboard.press("Control+z")
 })
 
 await step("a double-click on a section's name edits it, and makes no card", async () => {
@@ -214,12 +242,15 @@ await step("a double-click on a section's name edits it, and makes no card", asy
 await step("icons and emoji can be placed", async () => {
 	await page.keyboard.press("Escape")
 	const before = await shapes.count()
+	await page.getByTestId("insert-button").click()
 	await page.locator('[data-testid="icons-button"]').click()
 	await page.locator('[data-testid="icon-picker"]').waitFor()
 	await page.locator('[data-testid="picker-search"]').fill("serv")
 	await page.locator('[data-icon="server"]').click()
 	await expectCount(shapes, before + 1, "objects after an icon")
 	await page.keyboard.press("Escape")
+	await page.getByTestId("insert-button").click()
+	await page.getByTestId("insert-menu").waitFor() // the list again, not the icons
 	await page.locator('[data-testid="icons-button"]').click()
 	await page.locator('[data-testid="picker-tab-emoji"]').click()
 	await page.locator('[data-emoji="🚀"]').click()
@@ -253,8 +284,12 @@ await step("a link on an object shows a badge that opens the address", async () 
 await step("the minimap shows the board and moves the view", async () => {
 	await done()
 	await page.keyboard.press("Escape")
+	await page.getByTestId("zoom-level").click()
+	await page.getByRole("menuitem", { name: "Show the map" }).click()
 	const map = page.locator('[data-testid="minimap"]')
 	await map.waitFor()
+	// the menu takes the page's clicks until it has faded out
+	await poll(() => page.evaluate(() => getComputedStyle(document.body).pointerEvents !== "none"), "the menu to go")
 	await page.locator('[data-testid="minimap-view"]').waitFor()
 	const mark = page.locator('[data-testid="objects"] > g').filter({ hasText: "Orders DB" }).first()
 	const before = await mark.boundingBox()

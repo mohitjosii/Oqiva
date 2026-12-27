@@ -1,10 +1,11 @@
 <script setup>
 // The comments of a board: new comment, open and resolved threads, replies, edit, delete.
-import { Avatar, Button, toast } from "frappe-ui"
+import { Avatar, Button, confirmDialog } from "frappe-ui"
 import { computed, nextTick, ref, watch } from "vue"
 import { centerOn } from "../interaction/view"
 import { mentionParts, pinPosition, threadCounts, timeAgo, visibleThreads } from "../comments/model"
 import CommentComposer from "./CommentComposer.vue"
+import ToolButton from "./ToolButton.vue"
 
 const props = defineProps({
 	store: { type: Object, required: true },
@@ -18,20 +19,21 @@ const shown = computed(() => visibleThreads(state.value.comments, filter.value))
 const byId = computed(() => new Map(props.store.objects.value.map((o) => [o.id, o])))
 const canComment = computed(() => state.value.canComment)
 
-const draftText = ref("")
+const draftText = computed({
+	get: () => state.value.commentText,
+	set: (value) => (state.value.commentText = value),
+})
+const draftBox = ref(null)
 const replyingTo = ref(null)
 const replyText = ref("")
 const editing = ref(null)
 const editText = ref("")
 
-// The shape library and the comments share the left edge: opening one puts the other away.
+// The comments and the history share the right edge: opening one puts the other away.
 watch(
 	() => state.value.commentsOpen,
 	(open) => {
-		if (open) {
-			state.value.libraryOpen = false
-			state.value.outlineOpen = false
-		}
+		if (open) state.value.versionsOpen = false
 	},
 )
 
@@ -39,10 +41,9 @@ watch(
 watch(
 	() => state.value.commentDraft,
 	(draft) => {
-		if (draft) {
-			draftText.value = ""
-			filter.value = "open"
-		}
+		if (!draft) return
+		filter.value = "open"
+		nextTick(() => draftBox.value?.focus()) // also when the box was already there
 	},
 )
 watch(
@@ -59,8 +60,26 @@ watch(
 const mentionText = (content) => mentionParts(content)
 const who = (draft) => (draft.anchor_type === "shape" ? "this shape" : "this place")
 
-async function send() {
-	if (await props.comments.add(draftText.value)) draftText.value = ""
+const send = () => props.comments.add(draftText.value)
+function cancelDraft() {
+	draftText.value = ""
+	state.value.commentDraft = null
+}
+function startReply(thread) {
+	replyText.value = "" // not what was half written under another comment
+	replyingTo.value = thread.name
+}
+// There is no undo for this one, so it asks first.
+function remove(comment, thread) {
+	const replies = comment === thread ? thread.replies.length : 0
+	confirmDialog({
+		title: "Delete this comment?",
+		message: replies ? "Its replies are deleted with it." : "This cannot be undone.",
+		onConfirm: ({ hideDialog }) => {
+			hideDialog()
+			props.comments.remove(comment)
+		},
+	})
 }
 async function sendReply(thread) {
 	if (await props.comments.reply(thread, replyText.value)) {
@@ -82,36 +101,43 @@ function show(thread) {
 }
 // Arms the comment tool; the next click on a shape or a place on the board starts the comment.
 function arm() {
+	if (window.innerWidth < 640) close() // on a phone the panel lies over the board
 	props.store.state.tool = "comment"
-	toast.info("Click a shape, or any place on the board, to comment on it.")
 }
 const close = () => (state.value.commentsOpen = false)
 const toggle = () => (state.value.commentsOpen = !state.value.commentsOpen)
+watch(
+	() => state.value.versionsOpen,
+	(open) => {
+		if (open) close()
+	},
+)
 </script>
 
 <template>
 	<div data-print="hide" @pointerdown.stop @dblclick.stop @wheel.stop @contextmenu.stop>
-		<button
-			type="button"
-			class="absolute left-4 top-3 z-10 flex items-center gap-1.5 rounded-lg border border-outline-gray-2 bg-surface-white px-2.5 py-1.5 text-sm text-ink-gray-8 shadow-sm hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
-			:aria-expanded="state.commentsOpen"
-			title="Comments (C to add one)"
-			data-testid="comments-toggle"
-			@click="toggle"
-		>
-			<span class="lucide-message-square h-4 w-4" aria-hidden="true" />
-			<span class="max-sm:hidden">Comments</span>
-			<span
-				v-if="counts.open"
-				class="rounded-full bg-blue-600 px-1.5 text-xs text-white"
-				data-testid="comments-count"
-				>{{ counts.open }}</span
-			>
-		</button>
+		<Teleport to="#board-actions">
+			<span class="relative inline-flex">
+				<ToolButton
+					icon="message-square"
+					title="Comments (C to add one)"
+					:active="state.commentsOpen"
+					:aria-expanded="state.commentsOpen"
+					data-testid="comments-toggle"
+					@click="toggle"
+				/>
+				<span
+					v-if="counts.open"
+					class="pointer-events-none absolute -right-1 -top-1 rounded-full bg-blue-600 px-1 text-[10px] font-semibold leading-4 text-white ring-2 ring-white"
+					data-testid="comments-count"
+					>{{ counts.open }}</span
+				>
+			</span>
+		</Teleport>
 
 		<aside
 			v-if="state.commentsOpen"
-			class="absolute bottom-24 left-4 top-14 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
+			class="absolute bottom-32 right-3 top-[4.5rem] lg:bottom-20 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
 			aria-label="Comments"
 			data-testid="comment-panel"
 		>
@@ -148,12 +174,13 @@ const toggle = () => (state.value.commentsOpen = !state.value.commentsOpen)
 						New comment on {{ who(state.commentDraft) }}
 					</p>
 					<CommentComposer
+						ref="draftBox"
 						v-model="draftText"
 						label="New comment"
 						autofocus
 						:load-people="comments.people"
-						@submit="send"
-						@cancel="state.commentDraft = null"
+						:send="send"
+						@cancel="cancelDraft"
 					/>
 				</section>
 
@@ -221,7 +248,8 @@ const toggle = () => (state.value.commentsOpen = !state.value.commentsOpen)
 								submit-label="Save"
 								:load-people="comments.people"
 								class="mt-1"
-								@submit="saveEdit(comment)"
+								autofocus
+								:send="() => saveEdit(comment)"
 								@cancel="editing = null"
 							/>
 						</template>
@@ -256,7 +284,7 @@ const toggle = () => (state.value.commentsOpen = !state.value.commentsOpen)
 								type="button"
 								class="hover:text-ink-gray-9"
 								data-testid="comment-delete"
-								@click="comments.remove(comment)"
+								@click="remove(comment, thread)"
 							>
 								Delete
 							</button>
@@ -294,7 +322,7 @@ const toggle = () => (state.value.commentsOpen = !state.value.commentsOpen)
 							type="button"
 							class="text-ink-gray-6 hover:text-ink-gray-9"
 							data-testid="comment-reply"
-							@click="replyingTo = thread.name"
+							@click="startReply(thread)"
 						>
 							Reply
 						</button>
@@ -308,7 +336,7 @@ const toggle = () => (state.value.commentsOpen = !state.value.commentsOpen)
 						autofocus
 						:load-people="comments.people"
 						class="mt-2"
-						@submit="sendReply(thread)"
+						:send="() => sendReply(thread)"
 						@cancel="replyingTo = null"
 					/>
 				</article>

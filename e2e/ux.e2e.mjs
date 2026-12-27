@@ -53,22 +53,17 @@ await step("on a phone the sidebar is a drawer that a button opens, and a link c
 	await page.setViewportSize({ width: 1360, height: 860 })
 })
 
-await step("a new board explains itself once: tips open by themselves, 'Got it' keeps them away", async () => {
+await step("a new board opens clean: a hint, and the tips only when asked for", async () => {
 	await page.getByRole("link", { name: "Home" }).first().click()
 	await page.getByRole("heading", { name: "Create your first board" }).waitFor()
 	await page.getByRole("button", { name: "New board" }).first().click()
 	await page.waitForURL(/\/oqiva\/board\//)
 	board = page.url().split("/board/")[1]
 	await canvas.waitFor()
-	await page.getByTestId("quick-tips").waitFor()
 	await page.getByTestId("empty-hint").waitFor()
-	await shot(page, "ux-2-tips")
-	await page.getByTestId("tips-close").click()
-	await page.getByTestId("quick-tips").waitFor({ state: "detached" })
-	await page.reload()
-	await canvas.waitFor()
 	await page.waitForTimeout(600)
-	assert.equal(await page.getByTestId("quick-tips").count(), 0, "not again after Got it")
+	assert.equal(await page.getByTestId("quick-tips").count(), 0, "the tips never open on their own")
+	await shot(page, "ux-2-empty")
 	await page.getByTestId("help-button").click()
 	await page.getByRole("menuitem", { name: "Quick tips" }).click()
 	await page.getByTestId("quick-tips").waitFor()
@@ -107,6 +102,8 @@ await step("hand-drawn lines, and a marquee that picks a flowchart's steps", asy
 })
 
 await step("the minimap shows a flowchart as boxes", async () => {
+	await page.getByTestId("zoom-level").click()
+	await page.getByRole("menuitem", { name: "Show the map" }).click()
 	const boxes = await page.locator('[data-testid="minimap"] svg rect').count()
 	assert.ok(boxes >= 3, `the minimap draws the flowchart's steps (${boxes} rects)`)
 })
@@ -144,7 +141,10 @@ await step("a second person sees someone's laser pointer, and it goes when they 
 	await page.keyboard.press("Shift+L")
 	const box = await canvas.boundingBox()
 	await page.mouse.move(box.x + 400, box.y + 300)
-	for (let i = 0; i < 12; i++) await page.mouse.move(box.x + 400 + i * 12, box.y + 300 + i * 6)
+	for (let i = 0; i < 40; i++) {
+		await page.mouse.move(box.x + 400 + i * 8, box.y + 300 + Math.sin(i / 5) * 80)
+		await page.waitForTimeout(12)
+	}
 	await B.page.getByTestId("peer-laser").first().waitFor()
 	await shot(B.page, "ux-6-peer-laser")
 	await page.keyboard.press("Escape")

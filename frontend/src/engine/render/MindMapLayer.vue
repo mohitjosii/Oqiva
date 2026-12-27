@@ -71,6 +71,7 @@ const scenes = computed(() => {
 				drag: drag && drag.nodeId ? drag : null,
 				offset,
 				interactive: !state.value.readonly && state.value.tool === "select",
+				canFold: state.value.tool === "select",
 			}),
 		})
 	}

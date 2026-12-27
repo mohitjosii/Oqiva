@@ -90,12 +90,6 @@ export const centredAt = (point, size) => ({
 	h: size.h,
 })
 
-// Rounds the top-left corner to the grid; no change without one.
-export const snapRect = (rect, grid) =>
-	grid > 0
-		? { ...rect, x: Math.round(rect.x / grid) * grid, y: Math.round(rect.y / grid) * grid }
-		: rect
-
 // The nearest clear spot around ``center`` for a shape of ``size``: the centre itself, then rings of
 // cells around it. If everything is taken the centre is used anyway (an overlapping shape the
 // user can move is better than no shape).
@@ -142,12 +136,11 @@ export function placementFor(source, side, size, obstacles, gap = 80, maxAttempt
 }
 
 // Click: beside the one selected shape, or near the middle of what is on screen. Drop: centred on
-// the point. Always snapped to the grid.
-export function libraryPlacement({ size, drop, selected, viewCenter, obstacles, grid = 0 }) {
-	if (drop) return snapRect(centredAt(drop, size), grid)
+// the point.
+export function libraryPlacement({ size, drop, selected, viewCenter, obstacles }) {
+	if (drop) return centredAt(drop, size)
 	const others = selected ? obstacles.filter((box) => box !== selected.box) : obstacles
-	const rect = selected
+	return selected
 		? placementFor(selected.box, "e", size, others)
 		: freeSpotNear(viewCenter, size, others)
-	return snapRect(rect, grid)
 }

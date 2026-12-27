@@ -8,11 +8,17 @@ export const SHORTCUTS = [
 	{ group: "Edit", keys: ["Ctrl/Cmd", "D"], label: "Duplicate" },
 	{ group: "Edit", keys: ["Ctrl/Cmd", "C"], label: "Copy" },
 	{ group: "Edit", keys: ["Ctrl/Cmd", "X"], label: "Cut" },
-	{ group: "Edit", keys: ["Ctrl/Cmd", "V"], label: "Paste (also a picture from the clipboard)" },
+	{
+		group: "Edit",
+		keys: ["Ctrl/Cmd", "V"],
+		label: "Paste (also a picture or text from the clipboard)",
+	},
+	{ group: "Edit", keys: ["Right-click"], label: "Menu for what is under the pointer" },
 	{ group: "Edit", keys: ["Alt", "Drag"], label: "Move without snapping to guides" },
 	{ group: "Edit", keys: ["Delete"], label: "Delete selection" },
 	{ group: "Edit", keys: ["Arrows"], label: "Nudge by 1 (Shift: 10)" },
 	{ group: "Edit", keys: ["Double-click"], label: "Edit the text of what is under the pointer" },
+	{ group: "Edit", keys: ["Enter"], label: "Type in the selected shape" },
 	{ group: "Select", keys: ["Ctrl/Cmd", "A"], label: "Select all" },
 	{ group: "Select", keys: ["Shift", "Click"], label: "Add to or remove from selection" },
 	{ group: "Select", keys: ["Esc"], label: "Deselect, or leave the current tool" },
@@ -115,6 +121,13 @@ export function isTypingTarget(target) {
 	return tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.isContentEditable)
 }
 
+// Enter, Space and Tab belong to a button the person walked to with the keyboard: they press it, or
+// move on to the next. (After a mouse click a button keeps the focus too, but not visibly, and the
+// keys go to the board as expected.)
+export const onFocusedControl = (event) =>
+	["Enter", " ", "Tab"].includes(event.key) &&
+	Boolean(event.target?.matches?.("button:focus-visible, a:focus-visible, [role]:focus-visible"))
+
 // With only mind map nodes selected, the mind map owns these keys (a Tab on a node is not a Tab
 // anywhere else, and the arrows walk the tree instead of nudging).
 const MM_ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }
@@ -146,7 +159,12 @@ function flowchartLookup(event) {
 	if (key === "Enter" && !event.shiftKey) return { name: "fl.key", type: "process" }
 	if (!event.shiftKey && key.length === 1 && key.toLowerCase() in FLOW_TYPE_KEYS)
 		return { name: "fl.key", type: FLOW_TYPE_KEYS[key.toLowerCase()] }
-	if (key in MM_ARROWS) return { name: "fl.nav", direction: MM_ARROWS[key] }
+	if (key in MM_ARROWS)
+		return {
+			name: "fl.nav",
+			direction: MM_ARROWS[key],
+			...(event.shiftKey ? { big: true } : {}),
+		}
 	if (key === "Delete" || key === "Backspace") return { name: "fl.delete" }
 	if (key === "F2") return { name: "fl.edit" }
 	return null
@@ -181,6 +199,7 @@ function lookup(event, mindmap = false, flowchart = false) {
 	if (event.altKey) return null
 	if (key === "Delete" || key === "Backspace") return { name: "delete" }
 	if (key === "Escape") return { name: "escape" }
+	if ((key === "Enter" && !event.shiftKey) || key === "F2") return { name: "editText" }
 	if (key === "?") return { name: "shortcuts" }
 	if (event.shiftKey && event.code === "Digit1") return { name: "fit" }
 	if (event.shiftKey && event.key.toLowerCase() === "s") return { name: "library" }
@@ -209,7 +228,7 @@ export function commandFor(
 		flowchart = false,
 	} = {},
 ) {
-	if (editing || isTypingTarget(event.target)) return null
+	if (editing || isTypingTarget(event.target) || onFocusedControl(event)) return null
 	const command = lookup(event, mindmap, flowchart)
 	if (!command) return null
 	if (readonly) {

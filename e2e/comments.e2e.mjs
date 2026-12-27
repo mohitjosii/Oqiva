@@ -143,7 +143,7 @@ await step("someone who may only view can read the thread but not answer it", as
 	await threads(C).first().waitFor()
 	assert.equal(await C.page.getByTestId("comment-reply").count(), 0)
 	assert.equal(await C.page.getByTestId("comment-resolve").count(), 0)
-	assert.equal(await C.page.getByTestId("comment-tool").isDisabled(), true)
+	assert.equal(await C.page.getByTestId("comment-tool").count(), 0)
 })
 
 await step("resolving moves the thread to Resolved for everyone and greys the pin", async () => {
@@ -181,6 +181,8 @@ await step("text with markup is shown as text, never run", async () => {
 await step("deleting your own comment removes it for everyone; a thread's first comment takes the thread", async () => {
 	await A.page.getByTestId("comments-tab-open").click()
 	await A.page.getByTestId("comment-delete").first().click()
+	await A.page.getByRole("dialog").getByText("Delete this comment?").waitFor() // there is no undo for it
+	await A.page.getByRole("button", { name: "Confirm" }).click()
 	await poll(async () => (await threads(A).count()) === 0, "the thread to go")
 	await poll(async () => (await pins(B).count()) === 0, "the pin to go for B")
 })

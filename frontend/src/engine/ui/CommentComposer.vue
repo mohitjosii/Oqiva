@@ -11,9 +11,10 @@ const props = defineProps({
 	placeholder: { type: String, default: "Write a comment…" },
 	submitLabel: { type: String, default: "Comment" },
 	loadPeople: { type: Function, required: true },
+	send: { type: Function, required: true }, // async: the button waits for it, so it cannot send twice
 	autofocus: { type: Boolean, default: false },
 })
-const emit = defineEmits(["update:modelValue", "submit", "cancel"])
+const emit = defineEmits(["update:modelValue", "cancel"])
 
 const text = computed({
 	get: () => props.modelValue,
@@ -23,8 +24,12 @@ const box = ref(null)
 const people = ref(null) // loaded the first time someone types @
 const busy = ref(false)
 const query = computed(() => mentionQuery(text.value))
+const listOff = ref(false) // Escape, or leaving the box, puts the list away until the next letter
+const chosen = ref(0) // the person Enter would write in
 const suggestions = computed(() =>
-	query.value !== null && people.value ? suggestPeople(people.value, query.value) : [],
+	!listOff.value && query.value !== null && people.value
+		? suggestPeople(people.value, query.value)
+		: [],
 )
 
 // The list is drawn on the page itself, not inside the scrolling comment panel, so the panel's
@@ -51,8 +56,17 @@ const listStyle = computed(() =>
 			}
 		: { visibility: "hidden" },
 )
-watch(suggestions, () => nextTick(reposition), { flush: "post" })
+watch(
+	suggestions,
+	() => {
+		chosen.value = 0
+		nextTick(reposition)
+	},
+	{ flush: "post" },
+)
 onMounted(() => {
+	// the autofocus attribute only works while a page loads, and this box appears later
+	if (props.autofocus) nextTick(() => box.value?.focus())
 	window.addEventListener("scroll", reposition, true)
 	window.addEventListener("resize", reposition)
 })
@@ -62,6 +76,7 @@ onBeforeUnmount(() => {
 })
 
 async function typed() {
+	listOff.value = false
 	if (query.value !== null && people.value === null) {
 		try {
 			people.value = await props.loadPeople()
@@ -76,12 +91,38 @@ function pick(person) {
 	nextTick(() => box.value?.focus())
 }
 
+// The list is worked with the arrows, Enter and Tab; Escape puts it away before it gives up the comment.
+const list = ref(null)
+function onKey(event) {
+	const open = suggestions.value.length
+	if (event.key === "Escape") {
+		event.stopPropagation()
+		event.preventDefault()
+		if (open) listOff.value = true
+		else emit("cancel")
+	} else if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+		event.preventDefault()
+		chosen.value = (chosen.value + (event.key === "ArrowDown" ? 1 : open - 1)) % open
+		nextTick(() =>
+			list.value
+				?.querySelector('[aria-selected="true"]')
+				?.scrollIntoView({ block: "nearest" }),
+		)
+	} else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+		event.preventDefault()
+		submit()
+	} else if (open && ["Enter", "Tab"].includes(event.key) && !event.shiftKey) {
+		event.preventDefault()
+		pick(suggestions.value[chosen.value])
+	}
+}
+
 async function submit() {
 	const value = text.value.trim()
 	if (!value || busy.value) return
 	busy.value = true
 	try {
-		await emit("submit", value)
+		await props.send(value)
 	} finally {
 		busy.value = false
 	}
@@ -101,25 +142,31 @@ defineExpose({ focus: () => box.value?.focus() })
 				class="w-full resize-y rounded border border-outline-gray-2 bg-surface-white px-2 py-1.5 text-sm text-ink-gray-9 focus:outline-none focus:ring-2 focus:ring-outline-gray-4"
 				:placeholder="placeholder"
 				:aria-label="label"
-				:autofocus="autofocus"
 				@input="typed"
-				@keydown.ctrl.enter.prevent="submit"
-				@keydown.meta.enter.prevent="submit"
-				@keydown.esc.stop.prevent="emit('cancel')"
+				@blur="listOff = true"
+				@keydown="onKey"
 			/>
 			<Teleport to="body">
 				<ul
 					v-if="suggestions.length"
+					ref="list"
 					class="fixed z-[60] overflow-y-auto rounded border border-outline-gray-2 bg-surface-white shadow-lg"
 					:style="listStyle"
 					role="listbox"
 					aria-label="People to mention"
 					data-testid="mention-list"
 				>
-					<li v-for="person in suggestions" :key="person.user" role="option">
+					<li
+						v-for="(person, index) in suggestions"
+						:key="person.user"
+						role="option"
+						:aria-selected="index === chosen"
+					>
 						<button
 							type="button"
 							class="flex w-full flex-col px-2 py-1 text-left text-sm hover:bg-surface-gray-2"
+							:class="index === chosen ? 'bg-surface-gray-2' : ''"
+							tabindex="-1"
 							@mousedown.prevent="pick(person)"
 						>
 							<span class="text-ink-gray-9">{{ person.full_name }}</span>

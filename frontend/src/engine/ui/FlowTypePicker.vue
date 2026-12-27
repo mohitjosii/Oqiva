@@ -2,7 +2,7 @@
 // The little menu that asks what kind of step to add: it opens beside a "+" handle, or where a
 // connector was dropped on empty canvas. Click a type (or press its letter) and the step is placed
 // and connected for you.
-import { computed, onBeforeUnmount, onMounted } from "vue"
+import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import { TYPE_INFO } from "../modes/flowchart/model"
 
 const props = defineProps({
@@ -63,13 +63,23 @@ function onKey(event) {
 		choose(found.type)
 	}
 }
-onMounted(() => window.addEventListener("keydown", onKey, true))
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true))
+// A press anywhere else (a tool, the zoom buttons) means the person moved on.
+const box = ref(null)
+const outside = (event) => picker.value && !box.value?.contains(event.target) && close()
+onMounted(() => {
+	window.addEventListener("keydown", onKey, true)
+	window.addEventListener("pointerdown", outside, true)
+})
+onBeforeUnmount(() => {
+	window.removeEventListener("keydown", onKey, true)
+	window.removeEventListener("pointerdown", outside, true)
+})
 </script>
 
 <template>
 	<div
 		v-if="picker"
+		ref="box"
 		class="absolute z-20 flex gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 shadow-lg"
 		:style="style"
 		role="menu"

@@ -494,3 +494,39 @@ describe("replaceContent (restoring a version)", () => {
 		expect(store.objects.value).toHaveLength(1)
 	})
 })
+
+describe("discarding an empty text box's creation", () => {
+	it("forgets the step that made it when that is the newest step", () => {
+		const store = createStore(createDocument())
+		store.addObjects([shape({ id: "t" })], { label: "Add text" })
+		expect(store.discardCreation("t")).toBe(true)
+		expect(store.getObject("t")).toBeNull()
+		expect(store.canUndo).toBe(false)
+	})
+
+	it("refuses when another step came after, so that step is not lost", () => {
+		const store = createStore(createDocument())
+		store.addObjects([shape({ id: "t" })], { label: "Add text" })
+		store.addObjects([shape({ id: "icon" })], { label: "Add icon" })
+		expect(store.discardCreation("t")).toBe(false)
+		expect(store.getObject("icon")).not.toBeNull()
+		expect(store.getObject("t")).not.toBeNull()
+	})
+})
+
+describe("an editor open on something that goes away", () => {
+	it("closes when undo removes it", () => {
+		const store = createStore(createDocument())
+		store.addObjects([shape({ id: "t" })], { label: "Add" })
+		store.state.editingId = "t"
+		store.undo()
+		expect(store.state.editingId).toBeNull()
+	})
+
+	it("closes when a peer deletes it", () => {
+		const store = storeWith(shape({ id: "t" }))
+		store.state.editingId = "t"
+		store.applyRemote([{ t: "remove", list: "objects", ids: ["t"] }])
+		expect(store.state.editingId).toBeNull()
+	})
+})

@@ -340,7 +340,7 @@ class TestSaveAndLoad(RestoresSettings, IntegrationTestCase):
 		"""Success: a save is stored whole, counted, and the revision goes up by one."""
 		board = self.new_board()
 		result = self.save(board, doc(shape("a"), shape("b", x=300)), 1, "save000001")
-		self.assertEqual(result, {"revision": 2, "replayed": False})
+		self.assertEqual(result, {"revision": 2, "replayed": False, "crdt_dropped": False})
 		loaded = document_service.load_document(self.w.member2, board)
 		self.assertEqual(loaded["revision"], 2)
 		self.assertEqual(json.loads(loaded["document"])["objects"][1]["x"], 300)
@@ -549,13 +549,28 @@ class TestCollaborationState(RestoresSettings, IntegrationTestCase):
 				self.save(bad, save_id=f"bad-{bad!r}")
 		self.assertEqual(frappe.db.get_value(BOARD_DOCTYPE, self.w.board, "revision"), before)
 
-	def test_a_state_over_twice_the_document_limit_is_refused(self):
+	def test_a_state_over_twice_the_document_limit_is_dropped_not_refused(self):
+		"""Boundary: a state too large to keep is stored empty; a state within the limit is kept."""
 		frappe.db.set_single_value("Oqiva Settings", "max_document_bytes", 30)
 		small = base64.b64encode(b"x" * 20).decode()
 		huge = base64.b64encode(b"x" * 200).decode()
-		with self.assertRaises(OqivaLimitExceeded):
-			document_service.check_crdt_state(huge)
+		self.assertEqual(document_service.check_crdt_state(huge), "")
 		self.assertEqual(document_service.check_crdt_state(small), small)
+
+	def test_a_save_with_an_oversized_state_still_saves_and_clears_the_state(self):
+		"""Success (B5): a board whose Yjs history outgrew the limit keeps saving; the next opener
+		gets no state and seeds from the saved document."""
+		self.save(self.state)
+		frappe.db.set_single_value("Oqiva Settings", "max_document_bytes", 1000)
+		huge = base64.b64encode(b"x" * 3000).decode()
+		result = self.save(huge, save_id="big")
+		self.assertTrue(result["crdt_dropped"])
+		self.assertEqual(frappe.db.get_value(BOARD_DOCTYPE, self.w.board, "crdt_state") or "", "")
+		loaded = document_service.load_document(self.w.member, self.w.board)
+		self.assertEqual(loaded["crdt_state"], "")
+		self.assertIsNone(loaded["recovery"])
+		self.assertEqual(loaded["revision"], result["revision"])
+		self.assertFalse(self.save(self.state, save_id="small")["crdt_dropped"])
 
 	def test_a_stale_save_says_which_revision_the_server_is_at(self):
 		self.save(self.state)

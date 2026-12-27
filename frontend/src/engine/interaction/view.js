@@ -8,6 +8,8 @@ import { clampToExtent, fitBounds, zoomAt, zoomStep } from "../geometry/viewport
 import { pageSize } from "../model/schema"
 
 const PAN_SLACK = 80
+// What the cards along the top and the tool bar at the bottom cover, so nothing is fitted under them.
+export const BAR_ROOM = { top: 76, right: 48, bottom: 76, left: 48 }
 
 // The box around every object, line, mind map and flowchart (a free line can lie outside every shape).
 export function contentBounds(store) {
@@ -53,7 +55,7 @@ export const zoomTo = (store, scale) =>
 	setViewport(store, zoomAt(store.state.viewport, centre(store), scale))
 
 // Frame everything: the objects, or the page when the canvas has a preset size and is empty.
-export function fitView(store, padding = 48) {
+export function fitView(store, padding = BAR_ROOM) {
 	const canvas = store.canvas.value
 	const content = contentBounds(store)
 	let target = content

@@ -40,6 +40,31 @@ export class History {
 		if (this.undoStack.length > this.limit) this.undoStack.shift()
 	}
 
+	// Where the history stands now, so the steps one command makes after this can be merged.
+	mark() {
+		return { top: this.undoStack[this.undoStack.length - 1] || null }
+	}
+
+	// The steps pushed since ``mark`` become one step (one Delete over several kinds of thing, or
+	// over several charts, is undone with one Ctrl+Z). False when there was nothing to merge.
+	mergeSince(mark, label) {
+		const start = mark.top ? this.undoStack.lastIndexOf(mark.top) + 1 : 0
+		if (mark.top && start === 0) return false // the mark fell off the end of the history
+		if (this.undoStack.length - start < 2) return false
+		const parts = this.undoStack.splice(start)
+		this.undoStack.push({
+			...parts[0],
+			label: label || parts[0].label,
+			redo: parts.flatMap((part) => part.redo),
+			undo: parts.flatMap((part) => part.undo),
+			selectUndo: [...new Set(parts.flatMap((part) => part.selectUndo || []))],
+			selectRedo: parts[parts.length - 1].selectRedo,
+			coalesce: undefined,
+			at: parts[parts.length - 1].at,
+		})
+		return true
+	}
+
 	takeUndo() {
 		const entry = this.undoStack.pop()
 		if (entry) this.redoStack.push(entry)

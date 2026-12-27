@@ -19,6 +19,9 @@ const props = defineProps({
 	measure: { type: Function, required: true },
 	links: { type: Object, default: null }, // {searchBoards(query)} from the page
 })
+// Board commands the palette offers on screen (Delete, Duplicate): the editor runs them, so they
+// behave exactly like their keys. Phones and tablets have no Delete key.
+const emit = defineEmits(["command"])
 
 const WIDTHS = [1, 2, 3, 4, 6, 8]
 const state = computed(() => props.store.state)
@@ -205,7 +208,7 @@ const percent = (value) => (typeof value === "number" ? Math.round(value * 100) 
 <template>
 	<div
 		v-if="visible"
-		class="absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-20rem)] -translate-x-1/2 items-center gap-0.5 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 text-sm shadow-lg"
+		class="absolute left-1/2 top-[4.5rem] z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 overflow-x-auto md:max-w-[calc(100%-6rem)] [&>*]:shrink-0 items-center gap-0.5 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 text-sm shadow-lg"
 		role="toolbar"
 		aria-label="Selection options"
 		data-testid="right-palette"
@@ -371,202 +374,6 @@ const percent = (value) => (typeof value === "number" ? Math.round(value * 100) 
 				@click="run({ name: 'comment' })"
 			/>
 		</div>
-
-		<BarMenu v-if="has('arrange')" label="Arrange" icon="lucide-layers">
-			<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Arrange</h3>
-			<div class="flex flex-wrap gap-0.5">
-				<PaletteTile
-					icon="lucide-bring-to-front"
-					title="Bring to front"
-					testid="front"
-					@click="run({ name: 'arrange', mode: 'front' })"
-				/>
-				<PaletteTile
-					icon="lucide-move-up"
-					title="Bring forward"
-					testid="forward"
-					@click="run({ name: 'arrange', mode: 'forward' })"
-				/>
-				<PaletteTile
-					icon="lucide-move-down"
-					title="Send backward"
-					testid="backward"
-					@click="run({ name: 'arrange', mode: 'backward' })"
-				/>
-				<PaletteTile
-					icon="lucide-send-to-back"
-					title="Send to back"
-					testid="back"
-					@click="run({ name: 'arrange', mode: 'back' })"
-				/>
-				<PaletteTile
-					v-if="has('group')"
-					icon="lucide-group"
-					title="Group"
-					testid="group"
-					@click="run({ name: 'group' })"
-				/>
-				<PaletteTile
-					v-if="has('ungroup')"
-					icon="lucide-ungroup"
-					title="Ungroup"
-					testid="ungroup"
-					@click="run({ name: 'ungroup' })"
-				/>
-			</div>
-		</BarMenu>
-
-		<BarMenu v-if="has('align')" label="Align" icon="lucide-align-center-vertical">
-			<div class="mb-1 flex items-center justify-between">
-				<h3 class="text-xs font-medium text-ink-gray-6">Align to</h3>
-				<Dropdown :options="alignOptions">
-					<button
-						type="button"
-						class="rounded px-1.5 py-0.5 text-xs text-ink-gray-8 hover:bg-surface-gray-2"
-						data-testid="align-target"
-					>
-						{{ alignLabel }}
-					</button>
-				</Dropdown>
-			</div>
-			<div class="flex flex-wrap gap-0.5">
-				<PaletteTile
-					icon="lucide-align-start-vertical"
-					title="Align left"
-					testid="align-left"
-					@click="run({ name: 'align', mode: 'left' })"
-				/>
-				<PaletteTile
-					icon="lucide-align-center-vertical"
-					title="Align centre"
-					testid="align-center"
-					@click="run({ name: 'align', mode: 'center' })"
-				/>
-				<PaletteTile
-					icon="lucide-align-end-vertical"
-					title="Align right"
-					testid="align-right"
-					@click="run({ name: 'align', mode: 'right' })"
-				/>
-				<PaletteTile
-					icon="lucide-align-start-horizontal"
-					title="Align top"
-					testid="align-top"
-					@click="run({ name: 'align', mode: 'top' })"
-				/>
-				<PaletteTile
-					icon="lucide-align-center-horizontal"
-					title="Align middle"
-					testid="align-middle"
-					@click="run({ name: 'align', mode: 'middle' })"
-				/>
-				<PaletteTile
-					icon="lucide-align-end-horizontal"
-					title="Align bottom"
-					testid="align-bottom"
-					@click="run({ name: 'align', mode: 'bottom' })"
-				/>
-			</div>
-		</BarMenu>
-
-		<BarMenu
-			v-if="has('removeGaps') || has('size') || has('swap')"
-			label="Space and size"
-			icon="lucide-move-horizontal"
-			wide
-		>
-			<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Space and size</h3>
-			<div class="flex flex-wrap gap-0.5">
-				<PaletteTile
-					v-if="has('distribute')"
-					icon="lucide-align-horizontal-distribute-center"
-					title="Space evenly, across"
-					testid="distribute-h"
-					@click="run({ name: 'distribute', axis: 'horizontal' })"
-				/>
-				<PaletteTile
-					v-if="has('distribute')"
-					icon="lucide-align-vertical-distribute-center"
-					title="Space evenly, down"
-					testid="distribute-v"
-					@click="run({ name: 'distribute', axis: 'vertical' })"
-				/>
-				<PaletteTile
-					v-if="has('removeGaps')"
-					icon="lucide-fold-horizontal"
-					title="Remove gaps, across"
-					testid="gaps-h"
-					@click="run({ name: 'removeGaps', axis: 'horizontal' })"
-				/>
-				<PaletteTile
-					v-if="has('removeGaps')"
-					icon="lucide-fold-vertical"
-					title="Remove gaps, down"
-					testid="gaps-v"
-					@click="run({ name: 'removeGaps', axis: 'vertical' })"
-				/>
-				<PaletteTile
-					v-if="has('size')"
-					icon="lucide-move-horizontal"
-					title="Same width"
-					testid="same-width"
-					@click="run({ name: 'sameSize', dimension: 'width' })"
-				/>
-				<PaletteTile
-					v-if="has('size')"
-					icon="lucide-move-vertical"
-					title="Same height"
-					testid="same-height"
-					@click="run({ name: 'sameSize', dimension: 'height' })"
-				/>
-				<PaletteTile
-					v-if="has('size')"
-					icon="lucide-scaling"
-					title="Same width and height"
-					testid="same-both"
-					@click="run({ name: 'sameSize', dimension: 'both' })"
-				/>
-				<PaletteTile
-					v-if="has('swap')"
-					icon="lucide-arrow-left-right"
-					title="Swap positions"
-					testid="swap"
-					@click="run({ name: 'swap' })"
-				/>
-			</div>
-		</BarMenu>
-
-		<BarMenu v-if="has('transform')" label="Rotate and flip" icon="lucide-rotate-cw">
-			<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Rotate and flip</h3>
-			<div class="flex flex-wrap gap-0.5">
-				<PaletteTile
-					icon="lucide-rotate-ccw-square"
-					title="Rotate 90° left"
-					testid="rotate-left"
-					@click="run({ name: 'rotate', degrees: -90 })"
-				/>
-				<PaletteTile
-					icon="lucide-rotate-cw-square"
-					title="Rotate 90° right"
-					testid="rotate-right"
-					@click="run({ name: 'rotate', degrees: 90 })"
-				/>
-				<PaletteTile
-					v-if="has('flip')"
-					icon="lucide-flip-horizontal"
-					title="Flip horizontally"
-					testid="flip-h"
-					@click="run({ name: 'flip', axis: 'horizontal' })"
-				/>
-				<PaletteTile
-					v-if="has('flip')"
-					icon="lucide-flip-vertical"
-					title="Flip vertically"
-					testid="flip-v"
-					@click="run({ name: 'flip', axis: 'vertical' })"
-				/>
-			</div>
-		</BarMenu>
 
 		<BarMenu v-if="has('line')" label="Line" icon="lucide-spline" :swatch="stroke" wide>
 			<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Line</h3>
@@ -864,83 +671,285 @@ const percent = (value) => (typeof value === "number" ? Math.round(value * 100) 
 			/>
 		</BarMenu>
 
-		<BarMenu v-if="has('sketch')" label="Hand-drawn style" icon="lucide-pencil-ruler">
-			<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Outline style</h3>
-			<div class="flex flex-col gap-1" data-testid="sketch-options">
-				<button
-					v-for="[label, value] in [
-						['Same as the board', null],
-						['Hand-drawn', true],
-						['Clean', false],
-					]"
-					:key="label"
-					type="button"
-					class="rounded-md border border-outline-gray-2 px-2 py-1 text-left text-xs text-ink-gray-8 hover:bg-surface-gray-2"
-					:class="sketchValue === value ? 'bg-surface-gray-3 font-semibold' : ''"
-					:data-testid="`sketch-${value === null ? 'board' : value ? 'on' : 'off'}`"
-					@click="style('sketch', value)"
-				>
-					{{ label }}
-				</button>
-			</div>
-		</BarMenu>
-
-		<BarMenu v-if="has('opacity')" label="Transparency" icon="lucide-blend">
-			<label
-				class="mb-1 flex items-center justify-between text-xs font-medium text-ink-gray-6"
-				for="oqiva-opacity"
-			>
-				<span>Opacity</span>
-				<span data-testid="opacity-value">{{
-					opacity === undefined ? "Mixed" : `${percent(opacity)}%`
-				}}</span>
-			</label>
-			<input
-				id="oqiva-opacity"
-				type="range"
-				min="10"
-				max="100"
-				step="5"
-				class="w-full accent-gray-700"
-				:value="percent(opacity)"
-				data-testid="opacity"
-				@input="
-					style('opacity', Number($event.target.value) / 100, { coalesce: 'opacity' })
-				"
-			/>
-		</BarMenu>
-
-		<BarMenu v-if="has('radius')" label="Corner radius" icon="lucide-square-round-corner">
-			<label
-				class="mb-1 flex items-center justify-between text-xs font-medium text-ink-gray-6"
-				for="oqiva-radius"
-			>
-				<span>Corner radius</span>
-				<span data-testid="radius-value">{{
-					radius === undefined ? "Mixed" : radius
-				}}</span>
-			</label>
-			<input
-				id="oqiva-radius"
-				type="range"
-				min="0"
-				max="60"
-				step="2"
-				class="w-full accent-gray-700"
-				:value="radius ?? 0"
-				data-testid="radius"
-				@input="style('radius', Number($event.target.value), { coalesce: 'radius' })"
-			/>
-		</BarMenu>
-
-		<div v-if="items.length === 1" aria-label="Format painter">
+		<div class="mx-0.5 h-6 w-px bg-outline-gray-2" aria-hidden="true" />
+		<PaletteTile
+			icon="lucide-copy-plus"
+			title="Duplicate (Ctrl+D)"
+			testid="duplicate"
+			@click="emit('command', { name: 'duplicate' })"
+		/>
+		<PaletteTile
+			icon="lucide-trash-2"
+			title="Delete (Delete)"
+			testid="delete"
+			@click="emit('command', { name: 'delete' })"
+		/>
+		<BarMenu label="More" icon="lucide-ellipsis" wide>
 			<PaletteTile
+				v-if="items.length === 1"
+				label="Copy this look"
 				icon="lucide-paintbrush-vertical"
 				title="Copy this format, then click another object"
 				:active="Boolean(state.painter)"
 				testid="painter"
 				@click="run({ name: 'painter' })"
 			/>
-		</div>
+			<section v-if="has('arrange')" aria-label="Arrange">
+				<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Arrange</h3>
+				<div class="flex flex-wrap gap-0.5">
+					<PaletteTile
+						icon="lucide-bring-to-front"
+						title="Bring to front"
+						testid="front"
+						@click="run({ name: 'arrange', mode: 'front' })"
+					/>
+					<PaletteTile
+						icon="lucide-move-up"
+						title="Bring forward"
+						testid="forward"
+						@click="run({ name: 'arrange', mode: 'forward' })"
+					/>
+					<PaletteTile
+						icon="lucide-move-down"
+						title="Send backward"
+						testid="backward"
+						@click="run({ name: 'arrange', mode: 'backward' })"
+					/>
+					<PaletteTile
+						icon="lucide-send-to-back"
+						title="Send to back"
+						testid="back"
+						@click="run({ name: 'arrange', mode: 'back' })"
+					/>
+					<PaletteTile
+						v-if="has('group')"
+						icon="lucide-group"
+						title="Group"
+						testid="group"
+						@click="run({ name: 'group' })"
+					/>
+					<PaletteTile
+						v-if="has('ungroup')"
+						icon="lucide-ungroup"
+						title="Ungroup"
+						testid="ungroup"
+						@click="run({ name: 'ungroup' })"
+					/>
+				</div>
+			</section>
+			<section v-if="has('align')" aria-label="Align">
+				<div class="mb-1 flex items-center justify-between">
+					<h3 class="text-xs font-medium text-ink-gray-6">Align to</h3>
+					<Dropdown :options="alignOptions">
+						<button
+							type="button"
+							class="rounded px-1.5 py-0.5 text-xs text-ink-gray-8 hover:bg-surface-gray-2"
+							data-testid="align-target"
+						>
+							{{ alignLabel }}
+						</button>
+					</Dropdown>
+				</div>
+				<div class="flex flex-wrap gap-0.5">
+					<PaletteTile
+						icon="lucide-align-start-vertical"
+						title="Align left"
+						testid="align-left"
+						@click="run({ name: 'align', mode: 'left' })"
+					/>
+					<PaletteTile
+						icon="lucide-align-center-vertical"
+						title="Align centre"
+						testid="align-center"
+						@click="run({ name: 'align', mode: 'center' })"
+					/>
+					<PaletteTile
+						icon="lucide-align-end-vertical"
+						title="Align right"
+						testid="align-right"
+						@click="run({ name: 'align', mode: 'right' })"
+					/>
+					<PaletteTile
+						icon="lucide-align-start-horizontal"
+						title="Align top"
+						testid="align-top"
+						@click="run({ name: 'align', mode: 'top' })"
+					/>
+					<PaletteTile
+						icon="lucide-align-center-horizontal"
+						title="Align middle"
+						testid="align-middle"
+						@click="run({ name: 'align', mode: 'middle' })"
+					/>
+					<PaletteTile
+						icon="lucide-align-end-horizontal"
+						title="Align bottom"
+						testid="align-bottom"
+						@click="run({ name: 'align', mode: 'bottom' })"
+					/>
+				</div>
+			</section>
+			<section
+				v-if="has('removeGaps') || has('size') || has('swap')"
+				aria-label="Space and size"
+			>
+				<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Space and size</h3>
+				<div class="flex flex-wrap gap-0.5">
+					<PaletteTile
+						v-if="has('distribute')"
+						icon="lucide-align-horizontal-distribute-center"
+						title="Space evenly, across"
+						testid="distribute-h"
+						@click="run({ name: 'distribute', axis: 'horizontal' })"
+					/>
+					<PaletteTile
+						v-if="has('distribute')"
+						icon="lucide-align-vertical-distribute-center"
+						title="Space evenly, down"
+						testid="distribute-v"
+						@click="run({ name: 'distribute', axis: 'vertical' })"
+					/>
+					<PaletteTile
+						v-if="has('removeGaps')"
+						icon="lucide-fold-horizontal"
+						title="Remove gaps, across"
+						testid="gaps-h"
+						@click="run({ name: 'removeGaps', axis: 'horizontal' })"
+					/>
+					<PaletteTile
+						v-if="has('removeGaps')"
+						icon="lucide-fold-vertical"
+						title="Remove gaps, down"
+						testid="gaps-v"
+						@click="run({ name: 'removeGaps', axis: 'vertical' })"
+					/>
+					<PaletteTile
+						v-if="has('size')"
+						icon="lucide-move-horizontal"
+						title="Same width"
+						testid="same-width"
+						@click="run({ name: 'sameSize', dimension: 'width' })"
+					/>
+					<PaletteTile
+						v-if="has('size')"
+						icon="lucide-move-vertical"
+						title="Same height"
+						testid="same-height"
+						@click="run({ name: 'sameSize', dimension: 'height' })"
+					/>
+					<PaletteTile
+						v-if="has('size')"
+						icon="lucide-scaling"
+						title="Same width and height"
+						testid="same-both"
+						@click="run({ name: 'sameSize', dimension: 'both' })"
+					/>
+					<PaletteTile
+						v-if="has('swap')"
+						icon="lucide-arrow-left-right"
+						title="Swap positions"
+						testid="swap"
+						@click="run({ name: 'swap' })"
+					/>
+				</div>
+			</section>
+			<section v-if="has('transform')" aria-label="Rotate and flip">
+				<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Rotate and flip</h3>
+				<div class="flex flex-wrap gap-0.5">
+					<PaletteTile
+						icon="lucide-rotate-ccw-square"
+						title="Rotate 90° left"
+						testid="rotate-left"
+						@click="run({ name: 'rotate', degrees: -90 })"
+					/>
+					<PaletteTile
+						icon="lucide-rotate-cw-square"
+						title="Rotate 90° right"
+						testid="rotate-right"
+						@click="run({ name: 'rotate', degrees: 90 })"
+					/>
+					<PaletteTile
+						v-if="has('flip')"
+						icon="lucide-flip-horizontal"
+						title="Flip horizontally"
+						testid="flip-h"
+						@click="run({ name: 'flip', axis: 'horizontal' })"
+					/>
+					<PaletteTile
+						v-if="has('flip')"
+						icon="lucide-flip-vertical"
+						title="Flip vertically"
+						testid="flip-v"
+						@click="run({ name: 'flip', axis: 'vertical' })"
+					/>
+				</div>
+			</section>
+			<section v-if="has('sketch')" aria-label="Hand-drawn style">
+				<h3 class="mb-1 text-xs font-medium text-ink-gray-6">Outline style</h3>
+				<div class="flex flex-col gap-1" data-testid="sketch-options">
+					<button
+						v-for="[label, value] in [
+							['Same as the board', null],
+							['Hand-drawn', true],
+							['Clean', false],
+						]"
+						:key="label"
+						type="button"
+						class="rounded-md border border-outline-gray-2 px-2 py-1 text-left text-xs text-ink-gray-8 hover:bg-surface-gray-2"
+						:class="sketchValue === value ? 'bg-surface-gray-3 font-semibold' : ''"
+						:data-testid="`sketch-${value === null ? 'board' : value ? 'on' : 'off'}`"
+						@click="style('sketch', value)"
+					>
+						{{ label }}
+					</button>
+				</div>
+			</section>
+			<section v-if="has('opacity')" aria-label="Transparency">
+				<label
+					class="mb-1 flex items-center justify-between text-xs font-medium text-ink-gray-6"
+					for="oqiva-opacity"
+				>
+					<span>Opacity</span>
+					<span data-testid="opacity-value">{{
+						opacity === undefined ? "Mixed" : `${percent(opacity)}%`
+					}}</span>
+				</label>
+				<input
+					id="oqiva-opacity"
+					type="range"
+					min="10"
+					max="100"
+					step="5"
+					class="w-full accent-gray-700"
+					:value="percent(opacity)"
+					data-testid="opacity"
+					@input="
+						style('opacity', Number($event.target.value) / 100, { coalesce: 'opacity' })
+					"
+				/>
+			</section>
+			<section v-if="has('radius')" aria-label="Corner radius">
+				<label
+					class="mb-1 flex items-center justify-between text-xs font-medium text-ink-gray-6"
+					for="oqiva-radius"
+				>
+					<span>Corner radius</span>
+					<span data-testid="radius-value">{{
+						radius === undefined ? "Mixed" : radius
+					}}</span>
+				</label>
+				<input
+					id="oqiva-radius"
+					type="range"
+					min="0"
+					max="60"
+					step="2"
+					class="w-full accent-gray-700"
+					:value="radius ?? 0"
+					data-testid="radius"
+					@input="style('radius', Number($event.target.value), { coalesce: 'radius' })"
+				/>
+			</section>
+		</BarMenu>
 	</div>
 </template>

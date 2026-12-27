@@ -7,6 +7,7 @@ their first bytes rather than the name or the type the browser claims; SVG is re
 it can carry script.
 """
 
+import json
 import uuid
 
 import frappe
@@ -115,32 +116,117 @@ def _drop_file(url: str, board: str) -> None:
 		frappe.delete_doc("File", name, ignore_permissions=True, force=True)
 
 
-def check_images(user: str, document: dict) -> None:
+def image_sources(document: dict) -> set[str]:
+	"""The ``src`` of every picture in a parsed document."""
+	return {
+		o["src"]
+		for o in document.get("objects") or []
+		if isinstance(o, dict) and o.get("kind") == "image" and isinstance(o.get("src"), str)
+	}
+
+
+def _stored_sources(board: str) -> set[str]:
+	"""Picture sources already in the board's stored document."""
+	raw = frappe.db.get_value(BOARD_DOCTYPE, board, "document")
+	try:
+		stored = json.loads(raw) if raw else {}
+	except TypeError, ValueError:
+		return set()
+	return image_sources(stored) if isinstance(stored, dict) else set()
+
+
+def _board_files(sources: set[str]) -> list:
+	return frappe.get_all(
+		"File",
+		filters={"file_url": ["in", list(sources)], "is_private": 1, "attached_to_doctype": BOARD_DOCTYPE},
+		fields=["name", "file_url", "attached_to_name"],
+		order_by="creation asc",
+	)
+
+
+def attach_copies(board: str, files: list) -> None:
+	"""Attach each File row's picture to ``board`` too, unless one with that URL already is.
+
+	The copy is another File row pointing at the same file on disk (Frappe keeps the file until
+	its last row goes), so the picture stays with the board whatever happens to the board it came
+	from, and whoever may see this board may fetch it."""
+	if not files:
+		return
+	have = set(
+		frappe.get_all(
+			"File",
+			filters={
+				"file_url": ["in", [f.file_url for f in files]],
+				"attached_to_doctype": BOARD_DOCTYPE,
+				"attached_to_name": board,
+			},
+			pluck="file_url",
+		)
+	)
+	for file in files:
+		if file.file_url in have:
+			continue
+		frappe.get_doc("File", file.name).create_attachment_copy(
+			BOARD_DOCTYPE, board, ignore_permissions=True
+		)
+		have.add(file.file_url)
+
+
+def check_images(user: str, document: dict, board: str | None = None) -> None:
 	"""Refuse a document whose pictures are not ones this user may use.
 
-	A picture must be a private file attached to a board the user can view. That lets a
-	copy of a picture travel between a person's own boards, and stops a document pointing
-	at someone else's file.
+	A picture is accepted when it is already on ``board`` (in its stored document, or a file
+	attached to it), or when it is a private file attached to another board the user can view; such
+	a picture is then attached to ``board`` as well, so the board keeps it even if the other board
+	goes. That lets a copy of a picture travel between a person's own boards, and stops a document
+	pointing at someone else's file. A picture already on the board stays allowed even if the board
+	it came from was trashed or deleted, so a save never fails over a picture nobody just added.
 	"""
-	sources = {o["src"] for o in document["objects"] if isinstance(o, dict) and o.get("kind") == "image"}
+	sources = image_sources(document)
+	if board:
+		sources -= _stored_sources(board)
 	if not sources:
 		return
-	rows = frappe.get_all(
-		"File",
-		filters={"file_url": ["in", list(sources)], "is_private": 1},
-		fields=["file_url", "attached_to_doctype", "attached_to_name"],
-	)
 	allowed: dict[str, bool] = {}
 	found = set()
-	for row in rows:
-		if row.attached_to_doctype != BOARD_DOCTYPE or not row.attached_to_name:
+	to_attach = {}
+	for row in _board_files(sources):
+		if not row.attached_to_name:
+			continue
+		if board and row.attached_to_name == board:
+			found.add(row.file_url)
 			continue
 		if row.attached_to_name not in allowed:
 			allowed[row.attached_to_name] = _may_view(user, row.attached_to_name)
 		if allowed[row.attached_to_name]:
 			found.add(row.file_url)
+			to_attach.setdefault(row.file_url, row)
 	if sources - found:
 		raise OqivaError(_("A picture on this board is not available."))
+	if board:
+		attach_copies(board, list(to_attach.values()))
+
+
+def copy_pictures(user: str, source: str, target: str, document: str) -> None:
+	"""Attach to ``target`` (a copy of ``source``) the pictures of ``document`` that are on
+	``source`` or on another board ``user`` can view, so the copy keeps them on its own."""
+	try:
+		parsed = json.loads(document) if document else {}
+	except TypeError, ValueError:
+		return
+	sources = image_sources(parsed) if isinstance(parsed, dict) else set()
+	if not sources:
+		return
+	allowed = {source: True}
+	picks = {}
+	for row in _board_files(sources):
+		if not row.attached_to_name or row.file_url in picks:
+			continue
+		if row.attached_to_name not in allowed:
+			allowed[row.attached_to_name] = _may_view(user, row.attached_to_name)
+		if allowed[row.attached_to_name]:
+			picks[row.file_url] = row
+	attach_copies(target, list(picks.values()))
 
 
 def _may_view(user: str, board: str) -> bool:

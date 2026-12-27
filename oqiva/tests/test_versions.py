@@ -188,9 +188,41 @@ class TestHistoryPurge(RestoresSettings, IntegrationTestCase):
 		frappe.db.set_value(V, name, values, update_modified=False)
 		return number
 
-	def purge(self):
-		with patch.object(frappe.db, "commit"):  # the job commits; the test must stay in its transaction
+	def purge(self, keep_newest=0):
+		"""Run the job. Most tests here are about age alone, so by default no newest versions are
+		held back; the tests of that floor pass ``keep_newest``."""
+		with (
+			patch.object(frappe.db, "commit"),  # the job commits; the test must stay in its transaction
+			patch.object(version_service, "HISTORY_KEEP_NEWEST", keep_newest),
+		):
 			return version_service.purge_old_history()
+
+	def test_the_newest_twenty_are_kept_however_old(self):
+		"""Success (B2): a board untouched for weeks keeps its newest 20 automatic versions."""
+		self.assertEqual(version_service.HISTORY_KEEP_NEWEST, 20)
+		made = [self.add("Auto" if i % 5 else "Pre-restore", days_old=30) for i in range(23)]
+		self.assertEqual(self.purge(keep_newest=20), 3)
+		self.assertEqual(numbers(self.w.board), made[3:])
+
+	def test_a_boards_only_version_is_never_purged(self):
+		"""Boundary (B2): one old automatic version is all the history a board has, so it stays."""
+		only = self.add("Auto", days_old=90)
+		self.assertEqual(self.purge(keep_newest=20), 0)
+		self.assertEqual(numbers(self.w.board), [only])
+
+	def test_the_floor_counts_per_board_and_young_versions_are_never_purged(self):
+		"""Success (B2): each board keeps its own newest; beyond them only old ones go."""
+		other = board_service.create_board(self.w.member, self.w.workspace, None, "Other")["name"]
+		frappe.db.delete(V, {"board": other})
+		old_a = self.add("Auto", days_old=9)
+		self.add("Auto", days_old=8)
+		self.add("Auto", days_old=1)
+		pinned = self.add("Auto", days_old=9, pinned=1)
+		kept_other = self.add("Auto", days_old=9, board=other)
+		self.assertEqual(self.purge(keep_newest=2), 1)
+		self.assertNotIn(old_a, numbers(self.w.board))
+		self.assertIn(pinned, numbers(self.w.board))
+		self.assertEqual(numbers(other), [kept_other])
 
 	def test_the_job_is_on_the_hourly_schedule(self):
 		"""Success: the purge is registered to run every hour."""

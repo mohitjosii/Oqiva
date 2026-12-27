@@ -30,6 +30,7 @@ export function createMapLayouts(store, measure, fonts = () => 0) {
 		const maps = store.maps.value
 		const all = store.mapNodes.value
 		const draft = store.state.nodeDraft
+		const folds = store.state.readonly ? store.state.viewCollapsed : {}
 		const byMap = new Map()
 		for (const node of all) {
 			if (!byMap.has(node.mapId)) byMap.set(node.mapId, [])
@@ -40,6 +41,8 @@ export function createMapLayouts(store, measure, fonts = () => 0) {
 		for (const map of maps) {
 			alive.add(map.id)
 			let nodes = byMap.get(map.id) || []
+			if (nodes.some((n) => n.id in folds))
+				nodes = nodes.map((n) => (n.id in folds ? { ...n, collapsed: folds[n.id] } : n))
 			if (draft && nodes.some((n) => n.id === draft.id))
 				nodes = nodes.map((n) => (n.id === draft.id ? { ...n, text: draft.text } : n))
 			const key = signature(

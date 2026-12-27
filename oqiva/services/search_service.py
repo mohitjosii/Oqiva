@@ -2,6 +2,7 @@
 
 import frappe
 
+from oqiva.services import workspace_service
 from oqiva.utils.text import clean_line
 
 MIN_LENGTH = 2
@@ -27,10 +28,12 @@ def query(user: str, text: str, limit: int = 20) -> dict:
 		return {"boards": [], "projects": []}
 	limit = max(1, min(int(limit), 50))
 	pattern = _like(term)
+	# A board shared by name reaches get_list even when its workspace was deleted; leave those out.
+	live = {"is_trashed": 0, **workspace_service.live_workspace_filter()}
 	boards = frappe.get_list(
 		"Oqiva Board",
 		user=user,
-		filters={"is_trashed": 0},
+		filters=live,
 		or_filters=[["title", "like", pattern], ["description", "like", pattern]],
 		fields=BOARD_FIELDS,
 		order_by="modified desc",
@@ -39,7 +42,7 @@ def query(user: str, text: str, limit: int = 20) -> dict:
 	projects = frappe.get_list(
 		"Oqiva Project",
 		user=user,
-		filters={"is_trashed": 0},
+		filters=live,
 		or_filters=[["project_name", "like", pattern], ["description", "like", pattern]],
 		fields=PROJECT_FIELDS,
 		order_by="modified desc",

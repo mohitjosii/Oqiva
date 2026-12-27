@@ -3,9 +3,9 @@
 // gives it (the "host": the loaded document, capabilities and save functions) and never talks
 // to the server itself.
 import { confirmDialog, toast } from "frappe-ui"
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue"
 import { CanvasController } from "./interaction/controller"
-import { commandFor, isTypingTarget } from "./interaction/keymap"
+import { commandFor, isTypingTarget, onFocusedControl } from "./interaction/keymap"
 import { runCommand } from "./interaction/commands"
 import { flowOwnsKeys } from "./modes/flowchart/commands"
 import { nodesOwnKeys } from "./modes/mindmap/commands"
@@ -13,7 +13,16 @@ import { createMapFromOutline } from "./modes/mindmap/storeOps"
 import { looksLikeOutline, parseOutline, treeToChange } from "./modes/mindmap/paste"
 import { childrenOf } from "./modes/mindmap/tree"
 import { applyChange as applyMapChange } from "./modes/mindmap/storeOps"
-import { pasteClipboard } from "./interaction/clipboard"
+import {
+	hasClipboard,
+	isOwnCopy,
+	isOwnOutline,
+	ownOutlineText,
+	pasteClipboard,
+} from "./interaction/clipboard"
+import { runAction } from "./interaction/actions"
+import { watchLooseEnds } from "./interaction/looseEnds"
+import { pastedText } from "./interaction/pasteText"
 import { insertImage } from "./interaction/images"
 import { exportBoard } from "./export/exporter"
 import { createThumbnailer, renderThumbnail } from "./export/thumbnail"
@@ -26,6 +35,7 @@ import { createStore } from "./store/createStore"
 import { measureText, resetMeasureCache } from "./text/measure"
 import BoardCanvas from "./render/BoardCanvas.vue"
 import FloatingPalette from "./ui/FloatingPalette.vue"
+import BoardMenu from "./ui/BoardMenu.vue"
 import CommentPanel from "./ui/CommentPanel.vue"
 import CommentPins from "./ui/CommentPins.vue"
 import FrameNameEditor from "./ui/FrameNameEditor.vue"
@@ -35,7 +45,9 @@ import ShapeLibrary from "./ui/ShapeLibrary.vue"
 import VersionPanel from "./ui/VersionPanel.vue"
 import VersionPreview from "./ui/VersionPreview.vue"
 import ExportMenu from "./ui/ExportMenu.vue"
-import HelpMenu from "./ui/HelpMenu.vue"
+import ToolHint from "./ui/ToolHint.vue"
+import ToolButton from "./ui/ToolButton.vue"
+import ViewControls from "./ui/ViewControls.vue"
 import QuickTips from "./ui/QuickTips.vue"
 import ShortcutsDialog from "./ui/ShortcutsDialog.vue"
 import AiDialog from "./ui/AiDialog.vue"
@@ -80,6 +92,7 @@ const ask = (message) =>
 		})
 	})
 const controller = new CanvasController(store, { measure: measureText, ask })
+const stopLooseEnds = watchLooseEnds(store, controller)
 
 const autosave = createAutosave({
 	save: props.host.api.save,
@@ -99,6 +112,9 @@ const levelWords = { comment: "comment on", view: "view" }
 // The relay or the server says this person's access changed: follow it, and tell them.
 function accessChanged(level) {
 	emit("access", level)
+	store.state.canComment =
+		Boolean(props.host.comments && props.host.capabilities.can_comment) &&
+		["edit", "comment"].includes(level)
 	if (level === "edit") return
 	toast.warning(
 		level
@@ -175,7 +191,7 @@ const savedRecent = readPref(PREFS.recent, [])
 store.state.recentPresets = Array.isArray(savedRecent)
 	? savedRecent.filter((k) => typeof k === "string").slice(0, 4)
 	: []
-store.state.minimap = readPref(PREFS.minimap, true) !== false
+store.state.minimap = readPref(PREFS.minimap, false) === true
 watch(
 	() => store.state.recentPresets,
 	(list) => writePref(PREFS.recent, list),
@@ -289,6 +305,10 @@ const unsubscribe = store.subscribe((event) => {
 		if (event.origin !== "remote") autosave.markDirty() // a peer's changes are theirs to save
 		thumbnailer?.request()
 	}
+	// Typing in a shape is a live change until the text box closes; it counts as unsaved now, so
+	// it is saved with the board and closing the tab mid-sentence warns instead of losing it.
+	if (event.type === "live" && event.origin === "local" && store.state.editingId)
+		autosave.markDirty()
 	if (event.type === "limit")
 		toast.error(`This board is full. It can hold ${event.maxObjects} objects.`)
 })
@@ -305,7 +325,12 @@ const isHistoryKey = (event) =>
 
 function onKeydown(event) {
 	if (overlayOpen() && !(isHistoryKey(event) && !isTypingTarget(event.target))) return
-	if (event.key === " " && !isTypingTarget(event.target) && !store.state.editingId) {
+	if (
+		event.key === " " &&
+		!isTypingTarget(event.target) &&
+		!onFocusedControl(event) &&
+		!store.state.editingId
+	) {
 		event.preventDefault()
 		controller.setSpaceHeld(true)
 		return
@@ -344,15 +369,48 @@ function onPaste(event) {
 		return
 	}
 	const text = event.clipboardData?.getData("text/plain") || ""
-	if (looksLikeOutline(text) && pasteOutline(text)) {
-		event.preventDefault()
-		return
-	}
-	if (pasteClipboard(store).length) event.preventDefault()
+	if (pasteWords(text)) event.preventDefault()
 }
 
-// Indented or bulleted text becomes branches under the selected node, or a new map when nothing
-// is selected.
+// What was copied last wins: our own copy of shapes, else the words on the clipboard. Those become
+// branches (an outline, or anything while a mind map node is selected) or a text box.
+function pasteWords(text) {
+	if (isOwnCopy(text)) return pasteClipboard(store).length > 0
+	const onNode = store.state.selection.length === 1 && store.selectedNodes().length === 1
+	if ((onNode || looksLikeOutline(text) || isOwnOutline(text)) && pasteOutline(text)) return true
+	const object = pastedText(text, {
+		theme: store.theme.value.preset,
+		z: store.nextZ(),
+		center: controller.mapHost().viewCenter(),
+		measure: measureText,
+	})
+	return Boolean(object) && store.addObjects([object], { label: "Paste text" })
+}
+
+// ----- the right-click menu -----
+const menu = ref(null) // {x, y, point, canPaste} while it is open
+function openMenu(event) {
+	if (store.state.tool !== "select") store.state.tool = "select"
+	store.state.editingId = null
+	store.state.editingNodeId = null
+	store.state.editingFlowId = null
+	controller.pickForMenu(event)
+	menu.value = {
+		...controller.screenPoint(event),
+		point: controller.boardPoint(event),
+		canPaste: hasClipboard() || Boolean(ownOutlineText()),
+	}
+}
+const fromMenu = (command) =>
+	runCommand(store, controller, command, {
+		mindmap: controller.mapHost(),
+		flowchart: controller.flowHost(),
+	})
+const pasteFromMenu = () =>
+	hasClipboard() ? pasteClipboard(store) : pasteOutline(ownOutlineText())
+
+// Indented or bulleted text becomes branches under the selected node, or a new map when no node
+// is.
 function pasteOutline(text) {
 	const outline = parseOutline(text)
 	if (!outline.length) return false
@@ -373,7 +431,6 @@ function pasteOutline(text) {
 			selectUndo: [node.id],
 		})
 	}
-	if (store.state.selection.length) return false
 	return Boolean(
 		createMapFromOutline(store, controller.mapHost().viewCenter(), outline, treeToChange),
 	)
@@ -424,13 +481,27 @@ onBeforeUnmount(() => {
 	window.removeEventListener("beforeunload", onBeforeUnload)
 	document.removeEventListener("visibilitychange", onHide)
 	document.fonts?.removeEventListener("loadingdone", onFontsLoaded)
-	unsubscribe()
 	thumbnailer?.dispose()
-	collab?.dispose()
 	comments?.dispose()
+	stopLooseEnds()
 	store.state.editingId = null // lets the text editor commit what is being typed
+})
+
+// The editors inside (text, node, step) commit what is being typed as they unmount, which is after
+// this component's onBeforeUnmount: so the board stops listening and saves only once they have.
+onUnmounted(() => {
+	unsubscribe()
+	collab?.dispose()
 	autosave.flush().finally(() => autosave.dispose())
 })
+
+// The AI button shows only when an admin has switched AI on; otherwise it would open a dialog that
+// can only say it is off.
+const aiAvailable = ref(false)
+if (props.host.ai)
+	Promise.resolve(props.host.ai.status?.())
+		.then((status) => (aiAvailable.value = Boolean(status?.available)))
+		.catch(() => (aiAvailable.value = false))
 
 const unsaved = computed(() => autosave.unsaved)
 defineExpose({ flush: () => autosave.flush(), store, autosave, unsaved })
@@ -438,7 +509,13 @@ defineExpose({ flush: () => autosave.flush(), store, autosave, unsaved })
 
 <template>
 	<div class="relative h-full w-full overflow-hidden" data-testid="board-editor">
-		<BoardCanvas :store="store" :controller="controller" :fonts="fonts" @files="addFiles">
+		<BoardCanvas
+			:store="store"
+			:controller="controller"
+			:fonts="fonts"
+			@files="addFiles"
+			@menu="openMenu"
+		>
 			<EmptyHint :store="store" />
 			<TextEditorOverlay :store="store" :measure="measureText" />
 			<MapNodeEditor :store="store" :controller="controller" />
@@ -449,25 +526,33 @@ defineExpose({ flush: () => autosave.flush(), store, autosave, unsaved })
 			<LinkBadges :store="store" :links="host.links" />
 			<FrameNameEditor :store="store" />
 		</BoardCanvas>
+		<BoardMenu
+			:store="store"
+			:at="menu"
+			:can-paste="Boolean(menu?.canPaste)"
+			@close="menu = null"
+			@command="fromMenu"
+			@arrange="(mode) => runAction(store, { name: 'arrange', mode })"
+			@comment="controller.placeComment(menu.point)"
+			@paste="pasteFromMenu"
+		/>
 		<ShapeLibrary :store="store" :controller="controller" />
 		<MindMapBar :store="store" :controller="controller" />
 		<FlowchartBar :store="store" :controller="controller" />
 		<DrawOptionsBar :store="store" />
+		<ToolHint :store="store" />
 		<OutlinePanel :store="store" :controller="controller" />
 		<template v-if="host.versions">
-			<button
-				type="button"
-				class="absolute right-16 top-3 z-10 flex sm:right-[8.25rem] items-center gap-1.5 rounded-lg bg-surface-gray-2 px-2.5 py-1.5 text-sm text-ink-gray-8 hover:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
-				:aria-expanded="store.state.versionsOpen"
-				title="Version history"
-				data-testid="history-button"
-				data-print="hide"
-				@pointerdown.stop
-				@click="store.state.versionsOpen = !store.state.versionsOpen"
-			>
-				<span class="lucide-history h-4 w-4" aria-hidden="true" />
-				<span class="max-sm:hidden">History</span>
-			</button>
+			<Teleport to="#board-actions">
+				<ToolButton
+					icon="lucide-history"
+					title="Version history"
+					:active="store.state.versionsOpen"
+					:aria-expanded="store.state.versionsOpen"
+					data-testid="history-button"
+					@click="store.state.versionsOpen = !store.state.versionsOpen"
+				/>
+			</Teleport>
 			<VersionPanel
 				ref="versionPanel"
 				:store="store"
@@ -491,7 +576,7 @@ defineExpose({ flush: () => autosave.flush(), store, autosave, unsaved })
 		<FloatingPalette
 			:store="store"
 			:controller="controller"
-			:ai-enabled="Boolean(host.ai)"
+			:ai-enabled="aiAvailable"
 			@image="addImage"
 			@ai="showAi = true"
 		/>
@@ -500,15 +585,20 @@ defineExpose({ flush: () => autosave.flush(), store, autosave, unsaved })
 		<CommentPanel v-if="comments" :store="store" :comments="comments" />
 		<div
 			v-if="store.state.uploads"
-			class="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-outline-gray-2 bg-surface-white px-3 py-1 text-sm text-ink-gray-7 shadow"
+			class="absolute left-1/2 top-[4.5rem] z-10 -translate-x-1/2 rounded-full border border-outline-gray-2 bg-surface-white px-3 py-1 text-sm text-ink-gray-7 shadow"
 			role="status"
 			data-testid="uploading"
 		>
 			Adding picture…
 		</div>
-		<RightPalette :store="store" :measure="measureText" :links="host.links" />
-		<QuickTips v-model="showTips" :store="store" />
-		<HelpMenu @shortcuts="showShortcuts = true" @tips="showTips = true" />
+		<RightPalette
+			:store="store"
+			:measure="measureText"
+			:links="host.links"
+			@command="(command) => runCommand(store, controller, command)"
+		/>
+		<QuickTips v-model="showTips" />
+		<ViewControls :store="store" @shortcuts="showShortcuts = true" @tips="showTips = true" />
 		<ShortcutsDialog v-model="showShortcuts" />
 	</div>
 </template>

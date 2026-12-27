@@ -26,7 +26,7 @@ const SIZE_LABELS = { s: "Small", m: "Medium", l: "Large" }
 <template>
 	<div
 		v-if="visible"
-		class="absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-20rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 text-sm shadow-lg"
+		class="absolute left-1/2 top-[4.5rem] z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 overflow-x-auto md:max-w-[calc(100%-6rem)] [&>*]:shrink-0 items-center gap-1 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 text-sm shadow-lg"
 		role="toolbar"
 		:aria-label="inking ? 'Pen options' : 'Eraser options'"
 		data-testid="draw-bar"

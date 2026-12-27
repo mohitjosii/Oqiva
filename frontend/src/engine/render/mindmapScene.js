@@ -227,7 +227,7 @@ export function mapScene(layout, crosslinks, ctx) {
 						],
 					),
 				)
-			} else if (selected && ctx.interactive) {
+			} else if (selected && (ctx.interactive || ctx.canFold)) {
 				extras.push(
 					el(
 						"g",

@@ -28,10 +28,7 @@ const selected = computed(() => new Set(state.value.selection))
 watch(
 	() => state.value.outlineOpen,
 	(open) => {
-		if (open) {
-			state.value.commentsOpen = false
-			state.value.libraryOpen = false
-		}
+		if (open) state.value.libraryOpen = false // they share the left edge
 	},
 	{ immediate: true },
 )
@@ -120,7 +117,7 @@ const close = () => (state.value.outlineOpen = false)
 <template>
 	<aside
 		v-if="state.outlineOpen && map"
-		class="absolute bottom-24 left-4 top-14 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
+		class="absolute bottom-32 left-3 top-[4.5rem] lg:bottom-20 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white shadow-lg"
 		aria-label="Mind map outline"
 		data-testid="outline-panel"
 		data-print="hide"

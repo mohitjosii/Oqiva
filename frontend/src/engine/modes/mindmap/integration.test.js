@@ -6,6 +6,8 @@ import { buildSvg } from "../../export/svg"
 import { collectItems, exportArea, isEmpty } from "../../export/scene"
 import { CanvasController } from "../../interaction/controller"
 import { runCommand } from "../../interaction/commands"
+import { isOwnOutline, pasteClipboard } from "../../interaction/clipboard"
+import { outlineToText } from "./outline"
 import { commandFor } from "../../interaction/keymap"
 import { createObject } from "../../model/factories"
 import { createDocument, parseDocument } from "../../model/schema"
@@ -260,17 +262,29 @@ describe("the commands", () => {
 		expect(store.mapNodes.value).toHaveLength(4)
 	})
 
-	it("Delete on a leaf asks nothing; on the only map's root it clears the map; with several it deletes it", async () => {
+	it("Delete on a leaf asks nothing; on a root it deletes the whole map, even the only one", async () => {
 		store.select(["b"])
 		await run("mm.delete")
 		expect(asked).toEqual([])
 		store.select(["r"])
 		await run("mm.delete")
-		expect(asked.at(-1)).toContain("Clear")
-		expect(store.mapNodes.value.map((n) => n.id)).toEqual(["r"])
+		expect(asked.at(-1)).toContain("whole mind map")
+		expect(store.maps.value).toEqual([])
+		expect(store.mapNodes.value).toEqual([])
 		store.undo()
+		expect(store.maps.value.map((m) => m.id)).toEqual(["m"])
 		expect(store.mapNodes.value.length).toBeGreaterThan(1)
-		// a second map: now the root deletes its whole map
+	})
+
+	it("the last remaining central idea can be deleted", async () => {
+		clearMap(store, "m")
+		expect(store.mapNodes.value.map((n) => n.id)).toEqual(["r"])
+		store.select(["r"])
+		expect(await run("mm.delete")).toBe(true)
+		expect(store.maps.value).toEqual([])
+	})
+
+	it("roots of two maps plus a node elsewhere go in one Delete", async () => {
 		const second = createMap({ origin: { x: 1500, y: 0 }, id: "m2" })
 		store.applyOps(
 			[
@@ -279,10 +293,106 @@ describe("the commands", () => {
 			],
 			{ label: "x" },
 		)
-		store.select([second.root.id])
+		store.select(["r", second.root.id])
 		await run("mm.delete")
-		expect(asked.at(-1)).toContain("whole mind map")
+		expect(asked.at(-1)).toContain("2 whole mind maps")
+		expect(store.maps.value).toEqual([])
+	})
+
+	it("Delete on a drag-selection of a shape and nodes removes both", async () => {
+		store.addObjects([
+			{
+				...createObject(
+					"rectangle",
+					{ x: 0, y: 0, w: 10, h: 10 },
+					{ theme: "ocean", z: 1 },
+				),
+				id: "s",
+			},
+		])
+		store.select(["s", "b"])
+		await runCommand(store, controller, { name: "delete" })
+		expect(store.getObject("s")).toBeFalsy()
+		expect(store.getMapNode("b")).toBeFalsy()
+		expect(store.getMapNode("r")).toBeTruthy()
+	})
+
+	it("answering no keeps the shapes as well as the map", async () => {
+		store.addObjects([
+			{
+				...createObject(
+					"rectangle",
+					{ x: 0, y: 0, w: 10, h: 10 },
+					{ theme: "ocean", z: 1 },
+				),
+				id: "s",
+			},
+		])
+		controller.ask = async () => false
+		store.select(["s", "r"])
+		expect(await runCommand(store, controller, { name: "delete" })).toBe(false)
+		expect(store.getObject("s")).toBeTruthy()
+		expect(store.mapNodes.value).toHaveLength(4)
+		expect(store.state.selection).toEqual(["s", "r"])
+	})
+
+	it("Select all then Delete clears shapes and maps, and one undo brings all back", async () => {
+		store.addObjects([
+			{
+				...createObject(
+					"rectangle",
+					{ x: 0, y: 0, w: 10, h: 10 },
+					{ theme: "ocean", z: 1 },
+				),
+				id: "s",
+			},
+		])
+		await runCommand(store, controller, { name: "selectAll" })
+		expect(store.state.selection).toEqual(expect.arrayContaining(["s", "r", "b"]))
+		await runCommand(store, controller, { name: "delete" })
+		expect(store.objects.value).toEqual([])
+		expect(store.maps.value).toEqual([])
+		store.undo()
+		expect(store.getObject("s")).toBeTruthy()
 		expect(store.maps.value.map((m) => m.id)).toEqual(["m"])
+		expect(store.mapNodes.value).toHaveLength(4)
+	})
+
+	it("deleting nodes in two maps is one undo step", async () => {
+		const second = createMap({ origin: { x: 1500, y: 0 }, id: "m2" })
+		store.applyOps(
+			[
+				{ t: "add", list: "maps", items: [second.map] },
+				{ t: "add", list: "mapnodes", items: [second.root] },
+			],
+			{ label: "x" },
+		)
+		store.select([second.root.id, "b"])
+		await run("mm.delete")
+		expect(store.maps.value.map((m) => m.id)).toEqual(["m"])
+		expect(store.getMapNode("b")).toBeFalsy()
+		store.undo()
+		expect(store.maps.value).toHaveLength(2)
+		expect(store.getMapNode("b")).toBeTruthy()
+	})
+
+	it("Ctrl+C on nodes copies them as an outline and drops an older shape copy", async () => {
+		store.addObjects([
+			{
+				...createObject(
+					"rectangle",
+					{ x: 0, y: 0, w: 10, h: 10 },
+					{ theme: "ocean", z: 1 },
+				),
+				id: "s",
+			},
+		])
+		store.select(["s"])
+		await runCommand(store, controller, { name: "copy" })
+		store.select(["a"])
+		expect(await runCommand(store, controller, { name: "copy" })).toBe(true)
+		expect(isOwnOutline(outlineToText(store.nodesOfMap("m"), "a"))).toBe(true)
+		expect(pasteClipboard(store)).toEqual([]) // the rectangle is not pasted back
 	})
 
 	it("collapse and expand, collapse all and expand all", async () => {

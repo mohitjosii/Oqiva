@@ -91,7 +91,7 @@ await step("that person can now open the board and edit it", async () => {
 	b = await signedIn(browser, creds.b)
 	const p = await openAs(b)
 	await canvas.first().waitFor()
-	await p.getByText("Can edit", { exact: true }).last().waitFor()
+	await p.getByTestId("insert-button").waitFor() // the editing tools are there
 	await poll(p, async () => (await p.locator('[data-testid="objects"] > g').count()) === 1, "the shape")
 })
 
@@ -100,7 +100,7 @@ await step("lowering them to view takes editing away at once", async () => {
 	await page.getByText("Access updated").first().waitFor()
 	await b.page.reload()
 	await b.page.locator("header").getByText("View only", { exact: true }).last().waitFor()
-	assert.equal(await b.page.getByTestId("palette").getByTitle("Add picture").isDisabled(), true)
+	assert.equal(await b.page.getByTestId("insert-button").count(), 0)
 })
 
 await step("removing them closes the board to them", async () => {
@@ -140,7 +140,7 @@ await step("a signed-in person who follows the link gets its access", async () =
 	// A brand-new account meets the welcome page first, and still ends up on the linked board.
 	await p.getByRole("button", { name: "Continue" }).click({ timeout: 8000 }).catch(() => {})
 	await p.waitForURL(/\/oqiva\/board\//)
-	await p.locator("header").getByText("Can edit", { exact: true }).waitFor()
+	await p.getByTestId("insert-button").waitFor()
 	await c.context.close()
 })
 
@@ -154,7 +154,7 @@ await step("an anonymous viewing link shows the board read-only to someone who i
 	await visitor.page.getByTestId("shared-board").waitFor()
 	await poll(visitor.page, async () => (await visitor.page.locator('[data-testid="objects"] > g').count()) === 1, "the shape")
 	assert.equal(await visitor.page.getByTestId("shared-title").count(), 1)
-	assert.equal(await visitor.page.getByTestId("palette").getByTitle("Add picture").isDisabled(), true)
+	assert.equal(await visitor.page.getByTestId("insert-button").count(), 0)
 	assert.equal(await visitor.page.getByTestId("export-button").count(), 0, "no export for a visitor")
 	await shot(visitor.page, "p5-2-visitor")
 	await visitor.context.close()

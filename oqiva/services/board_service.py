@@ -2,6 +2,7 @@
 
 import frappe
 from frappe import _
+from frappe.query_builder import Order
 from frappe.utils import now_datetime
 
 from oqiva.access import require, resolve
@@ -9,7 +10,13 @@ from oqiva.access.guard import service_write
 from oqiva.access.rules import ROLE_RANK, AccessContext, capabilities
 from oqiva.constants import BOARD_CHILD_DOCTYPES, BOARD_DOCTYPE
 from oqiva.exceptions import OqivaConflict, OqivaError, OqivaForbidden, OqivaLimitExceeded
-from oqiva.services import audit_service, export_service, template_service
+from oqiva.services import (
+	audit_service,
+	export_service,
+	file_service,
+	template_service,
+	workspace_service,
+)
 from oqiva.utils.settings import get_setting
 from oqiva.utils.text import clean_line
 
@@ -31,6 +38,7 @@ LIST_FIELDS = [
 	"last_opened_on",
 ]
 MAX_PAGE = 100
+USER_ROWS_SCANNED = 500  # Recent and Favourites read at most this many of the user's rows
 SCOPES = ("all", "recent", "favorites", "shared", "trash", "archived")
 
 
@@ -175,10 +183,27 @@ def list_boards(
 def _list_ordered_by_user_rows(
 	user: str, doctype: str, order_by: str, base: dict, limit: int, start: int
 ) -> dict:
-	"""Boards listed in the order of the user's own view or favourite rows."""
-	ordered = frappe.get_all(
-		doctype, filters={"user": user}, pluck="board", order_by=order_by, limit_page_length=500
-	)
+	"""Boards listed in the order of the user's own view or favourite rows.
+
+	The user's rows are joined to the boards of this workspace in the query itself, so views and
+	favourites in other workspaces never use up the rows read here."""
+	rows_table = frappe.qb.DocType(doctype)
+	board_table = frappe.qb.DocType(BOARD_DOCTYPE)
+	field, direction = order_by.split()
+	ordered = [
+		board
+		for (board,) in frappe.qb.from_(rows_table)
+		.inner_join(board_table)
+		.on(board_table.name == rows_table.board)
+		.select(rows_table.board)
+		.where(rows_table.user == user)
+		.where(board_table.workspace == base["workspace"])
+		.where(board_table.is_trashed == 0)
+		.where(board_table.archived_on.isnull())
+		.orderby(rows_table[field], order=Order.desc if direction == "desc" else Order.asc)
+		.limit(USER_ROWS_SCANNED)
+		.run()
+	]
 	if not ordered:
 		return {"boards": [], "has_more": False}
 	rows = frappe.get_list(
@@ -208,7 +233,7 @@ def _list_shared(user: str, limit: int, start: int) -> dict:
 	rows = frappe.get_list(
 		BOARD_DOCTYPE,
 		user=user,
-		filters={"name": ["in", names], "is_trashed": 0},
+		filters={"name": ["in", names], "is_trashed": 0, **workspace_service.live_workspace_filter()},
 		fields=LIST_FIELDS,
 		order_by="modified desc",
 		limit_page_length=0,
@@ -395,6 +420,8 @@ def duplicate_board(user: str, board: str) -> dict:
 	source = frappe.db.get_value(BOARD_DOCTYPE, row.name, ["document", "description"], as_dict=True)
 	title = clean_line(_("Copy of {0}").format(row.title)[:120], _("Board name"), 120)
 	name = _insert_board(user, row.workspace, row.project, title, source.document, source.description)
+	# The copy's pictures are attached to it as well, so it never depends on the original board.
+	file_service.copy_pictures(user, row.name, name, source.document)
 	return get_board(user, name)
 
 

@@ -44,6 +44,7 @@ async function use(template) {
 		const board = await createBoardFromTemplate({
 			workspace: route.params.workspace,
 			template: template.slug,
+			project: route.query?.project || null,
 		})
 		router.push({ name: "board", params: { board: board.name } })
 	} catch (error) {

@@ -41,7 +41,7 @@ import {
 } from "../model/factories"
 import { presetObject, pushRecentPreset } from "../model/library"
 import { newId } from "../model/ids"
-import { GRID_SIZES, normalizeRotation, pageSize } from "../model/schema"
+import { normalizeRotation, pageSize } from "../model/schema"
 import { toolById } from "../model/shapes"
 import { createStroke, thinPoints } from "../model/strokes"
 import { createPinch } from "./touch"
@@ -53,14 +53,16 @@ import { cellAt, scaleTable, setTrackSize, withTable } from "../store/tableOps"
 import { createMapLayouts, sized } from "../modes/mindmap/layouts"
 import { runMindmapCommand } from "../modes/mindmap/commands"
 import { runFlowCommand } from "../modes/flowchart/commands"
-import { createFlowLayouts, layoutBounds } from "../modes/flowchart/layouts"
+import { createFlowLayouts, layoutBounds, nodeBox as flowNodeBox } from "../modes/flowchart/layouts"
 import { applyFlowChange } from "../modes/flowchart/storeOps"
 import * as flowOps from "../modes/flowchart/ops"
 import { applyChange as applyMapChange } from "../modes/mindmap/storeOps"
 import * as mapTree from "../modes/mindmap/tree"
 import { paintOnto } from "./actions"
+import { dropEmptyDraft } from "./looseEnds"
+import { movableDiagramIds, movedPatch } from "../store/diagrams"
 import { snapToGuides } from "./guides"
-import { centerOn, setViewport } from "./view"
+import { BAR_ROOM, centerOn, setViewport } from "./view"
 
 const CLICK_SLOP_PX = 3 // a press that moves less than this is a click, not a drag
 const HIT_TOLERANCE_PX = 4
@@ -345,13 +347,25 @@ export class CanvasController {
 	}
 
 	// The laser: a dot where the pointer is and a trail that fades. It is only drawn on this screen.
-	moveLaser(point) {
+	// ``event`` holds every place a fast mouse passed since the last frame, which keeps curves round.
+	moveLaser(point, event = null) {
 		const now = performance.now()
 		const laser = this.state.laser || { x: point.x, y: point.y, trail: [] }
+		const passed = event?.getCoalescedEvents?.() ?? []
+		const gap = 1.5 / this.state.viewport.scale
+		for (const place of [...passed.map((e) => this.boardPoint(e)), point]) {
+			const last = laser.trail[laser.trail.length - 1]
+			if (!last || Math.hypot(place.x - last.x, place.y - last.y) >= gap)
+				laser.trail.push({ x: place.x, y: place.y, t: now })
+		}
+		// places that came together are spread over the time since the ones before them
+		const fresh = laser.trail.filter((p) => p.t === now)
+		const before = laser.trail[laser.trail.length - fresh.length - 1]
+		const span = Math.min(16, before ? now - before.t : 0)
+		fresh.forEach((p, i) => (p.t = now - span * (1 - (i + 1) / fresh.length)))
 		laser.x = point.x
 		laser.y = point.y
-		laser.trail.push({ x: point.x, y: point.y, t: now })
-		if (laser.trail.length > 120) laser.trail.splice(0, laser.trail.length - 120)
+		if (laser.trail.length > 400) laser.trail.splice(0, laser.trail.length - 400)
 		this.state.laser = laser
 	}
 
@@ -455,13 +469,14 @@ export class CanvasController {
 
 	// The pointer left the board.
 	leave() {
+		this.state.hoverSection = null
 		this.state.cursor = null
 	}
 
 	// Pointer moving with no button down: which shape is hovered, and which anchors to show.
 	hover(event) {
 		this.state.cursor = this.boardPoint(event)
-		if (this.state.tool === "laser") return this.moveLaser(this.state.cursor)
+		if (this.state.tool === "laser") return this.moveLaser(this.state.cursor, event)
 		if (this.state.tool === "eraser") {
 			this.state.eraser = { ...this.state.cursor, r: this.eraserRadius() }
 			return
@@ -479,6 +494,8 @@ export class CanvasController {
 			point,
 			HIT_TOLERANCE_PX / this.state.viewport.scale,
 		)
+		// The outline of the section a click would pick: its border and its name do that.
+		this.state.hoverSection = hit?.kind === "frame" ? hit.id : null
 		if (hit && hit.kind === "shape") {
 			this.state.hoverId = hit.id
 			return
@@ -499,6 +516,7 @@ export class CanvasController {
 
 	clearHover() {
 		this.state.hoverId = null
+		this.state.hoverSection = null
 		this.state.anchorShapes = []
 		this.state.snap = null
 	}
@@ -607,11 +625,19 @@ export class CanvasController {
 	}
 
 	pressInSelectMode(event, point, screen) {
+		dropEmptyDraft(this.store) // pressing the board instead of writing: the comment is off
 		const quick = event.target?.dataset?.quick
 		if (quick && !this.state.readonly) return this.quickAdd(quick)
 		const toggle = event.target?.closest?.("[data-mmtoggle]")?.dataset.mmtoggle
 		if (toggle) {
 			this.store.select([toggle])
+			if (this.state.readonly) {
+				// Someone who may only look folds and opens branches for themself; nothing is saved.
+				const node = this.store.getMapNode(toggle)
+				const folded = this.state.viewCollapsed[toggle] ?? node.collapsed
+				this.state.viewCollapsed = { ...this.state.viewCollapsed, [toggle]: !folded }
+				return
+			}
 			this.mapCommand({ name: "mm.toggle" })
 			return
 		}
@@ -713,20 +739,19 @@ export class CanvasController {
 			}
 			const alreadySelected = this.state.selection.includes(hit.id)
 			if (!alreadySelected) this.store.select(members)
-			const picked = [...this.state.selection]
-			const ids = this.withFrameContents(picked)
-			this.drag = {
-				type: "move",
-				start: point,
-				startScreen: screen,
-				moved: false,
-				ids,
-				origins: new Map(ids.map((id) => [id, this.store.getItem(id)])),
-				// A click on one of several selected objects narrows the selection to it.
-				collapseTo: alreadySelected && picked.length > members.length ? members : null,
-				gesture: this.state.readonly ? null : this.store.beginGesture(ids),
-				...this.snapTargets(ids),
-			}
+			// A click on one of several selected objects narrows the selection to it.
+			const several = alreadySelected && this.state.selection.length > members.length
+			this.startMove(point, screen, several ? members : null)
+			return
+		}
+		this.state.painter = null // painting on nothing puts the format down
+		// Once a section is picked (a double-click inside it does that), a drag on its empty inside
+		// moves it. In one that is not picked, a drag draws a selection box (so does Shift).
+		const section = this.sectionAt(point)
+		if (section && !event.shiftKey && this.state.selection.includes(section.id)) {
+			const members = expandToGroups(this.store.objects.value, [section.id])
+			const several = this.state.selection.length > members.length
+			this.startMove(point, screen, several ? members : null)
 			return
 		}
 		if (!event.shiftKey) this.store.clearSelection()
@@ -735,6 +760,57 @@ export class CanvasController {
 			start: point,
 			base: event.shiftKey ? [...this.state.selection] : [],
 		}
+	}
+
+	// A right-click acts on what is under the pointer: that is selected first, unless it is already
+	// part of the selection. On empty board nothing is.
+	pickForMenu(event) {
+		this.cancel()
+		const point = this.boardPoint(event)
+		const slop = HIT_TOLERANCE_PX / this.state.viewport.scale
+		const line = this.topConnectorAt(point, slop * 2)
+		const object = line || topObjectAt(this.store.objects.value, point, slop)
+		const id =
+			this.flowAt(point, slop)?.node.id ??
+			this.flowEdgeAt(point, slop * 3)?.edge.id ??
+			this.nodeAt(point, slop)?.node.id ??
+			object?.id ??
+			this.sectionAt(point)?.id
+		if (!id) this.store.clearSelection()
+		else if (!this.state.selection.includes(id))
+			this.store.select(
+				this.store.getObject(id) ? expandToGroups(this.store.objects.value, [id]) : [id],
+			)
+	}
+
+	// Everything selected follows the pointer: shapes, lines with free ends, flowchart steps, and a
+	// whole mind map when its central idea is among them. ``collapseTo`` is what to select if the
+	// press turns out to be a click.
+	startMove(point, screen, collapseTo = null) {
+		const ids = this.withFrameContents([...this.state.selection])
+		this.drag = {
+			type: "move",
+			start: point,
+			startScreen: screen,
+			moved: false,
+			ids,
+			origins: new Map(
+				ids.map((id) => [id, this.store.getItem(id) || this.store.getMap(id)]),
+			),
+			collapseTo,
+			gesture: this.state.readonly ? null : this.store.beginGesture(ids),
+			...this.snapTargets(ids),
+		}
+	}
+
+	// True when ``id`` is one of several selected things that can be moved together.
+	movesTogether(id) {
+		const { selection } = this.state
+		if (selection.length < 2 || !selection.includes(id)) return false
+		return (
+			movableDiagramIds(this.store, selection).length > 0 ||
+			selection.some((other) => this.store.getObject(other))
+		)
 	}
 
 	// The flowchart steps and arrows, or else the mind map nodes, that a rectangle touches.
@@ -782,6 +858,7 @@ export class CanvasController {
 			)
 			return
 		}
+		if (this.movesTogether(node.id)) return this.startMove(point, screen, [node.id])
 		if (!selected.includes(node.id) || selected.length > 1) this.store.select([node.id])
 		if (this.state.readonly) return
 		this.drag = {
@@ -808,6 +885,7 @@ export class CanvasController {
 			)
 			return
 		}
+		if (this.movesTogether(node.id)) return this.startMove(point, screen, [node.id])
 		if (!selected.includes(node.id) || selected.length > 1) this.store.select([node.id])
 		if (this.state.readonly) return
 		this.drag = {
@@ -822,23 +900,29 @@ export class CanvasController {
 	}
 
 	// Moving a frame moves what lies wholly inside it.
-	withFrameContents(ids) {
+	withFrameContents(selected) {
+		const ids = [...new Set([...selected, ...movableDiagramIds(this.store, selected)])]
 		const objects = this.store.objects.value
 		const chosen = new Set(ids)
 		const frames = objects.filter((o) => chosen.has(o.id) && o.kind === "frame")
 		if (!frames.length) return ids
-		const extra = objects.filter((o) => {
-			if (chosen.has(o.id)) return false
-			const box = objectBounds(o)
-			return frames.some(
+		const inFrame = (box) =>
+			frames.some(
 				(f) =>
 					box.x >= f.x &&
 					box.y >= f.y &&
 					box.x + box.w <= f.x + f.w &&
 					box.y + box.h <= f.y + f.h,
 			)
-		})
-		return [...ids, ...extra.map((o) => o.id)]
+		const extra = objects.filter((o) => inFrame(objectBounds(o))).map((o) => o.id)
+		for (const layout of this.flows.value.values())
+			for (const node of layout.nodes) {
+				const size = layout.sizes.get(node.id)
+				if (size && inFrame(flowNodeBox(node, size))) extra.push(node.id)
+			}
+		for (const layout of this.maps.value.values())
+			if (inFrame(layout.bounds)) extra.push(layout.map.id)
+		return [...ids, ...extra.filter((id) => !chosen.has(id))]
 	}
 
 	pointerMove(event) {
@@ -847,10 +931,11 @@ export class CanvasController {
 		if (!drag) return this.hover(event)
 		this.lastMove = event
 		this.state.dragging = drag.type !== "pan"
+		this.state.hoverSection = null
 		const screen = this.screenPoint(event)
 		const point = this.boardPoint(event)
 		this.state.cursor = point
-		if (this.state.tool === "laser") this.moveLaser(point)
+		if (this.state.tool === "laser") this.moveLaser(point, event)
 		switch (drag.type) {
 			case "ink":
 				this.extendInk(drag, point, event)
@@ -963,9 +1048,8 @@ export class CanvasController {
 					})
 					.map((connector) => connector.id)
 				const picked = expandToGroups(this.store.objects.value, inside)
-				// A marquee that catches no shapes or lines picks flowchart steps and arrows, or else mind
-				// map nodes, so a group of them can be selected, restyled, moved or deleted together.
-				const diagram = picked.length || lines.length ? [] : this.diagramItemsIn(rect)
+				// Diagrams inside it are picked too, so what was drawn around is what moves or goes.
+				const diagram = this.diagramItemsIn(rect)
 				this.store.select([...new Set([...drag.base, ...picked, ...lines, ...diagram])])
 				break
 			}
@@ -1040,7 +1124,11 @@ export class CanvasController {
 		for (const id of drag.ids) {
 			const origin = drag.origins.get(id)
 			if (!origin) continue
-			if (origin.geometry) {
+			if (this.store.getFlowNode(id) || this.store.getMap(id)) {
+				changes.push({ id, patch: movedPatch(origin, dx, dy) })
+			} else if (!this.store.getObject(id) && !this.store.getConnector(id)) {
+				continue // an arrow follows its steps and a branch its map: neither has a place of its own
+			} else if (origin.geometry) {
 				// A line moves only the ends that are not attached to a shape.
 				const patch = {}
 				for (const end of ["from", "to"])
@@ -1442,6 +1530,19 @@ export class CanvasController {
 		this.state.tool = "select"
 	}
 
+	// The section whose inside a board point is in; of one within another, the inner one.
+	sectionAt(point) {
+		const around = this.store.objects.value.filter(
+			(o) =>
+				o.kind === "frame" &&
+				point.x >= o.x &&
+				point.x <= o.x + o.w &&
+				point.y >= o.y &&
+				point.y <= o.y + o.h,
+		)
+		return around.sort((a, b) => a.w * a.h - b.w * b.h)[0] || null
+	}
+
 	// The topmost frame a board point is inside, for highlighting where a dragged shape would land.
 	frameAtPoint(point) {
 		const frames = this.store.objects.value.filter((o) => o.kind === "frame")
@@ -1466,13 +1567,19 @@ export class CanvasController {
 			selected: alone && only.kind !== "frame" ? { box: objectBounds(only) } : null,
 			viewCenter: { x: view.x + view.w / 2, y: view.y + view.h / 2 },
 			obstacles: objects.filter((o) => o.kind !== "frame").map(objectBounds),
-			grid: GRID_SIZES[this.store.canvas.value.grid] || 0,
 		})
 	}
 
-	// Brings a new object into view if it landed off screen.
+	// Brings a new object into view if it landed off screen, or under the bars at the top and bottom.
 	revealRect(rect) {
-		const view = visibleRect(this.state.viewport, this.state.size)
+		const full = visibleRect(this.state.viewport, this.state.size)
+		const { scale } = this.state.viewport
+		const view = {
+			x: full.x,
+			w: full.w,
+			y: full.y + BAR_ROOM.top / scale,
+			h: full.h - (BAR_ROOM.top + BAR_ROOM.bottom) / scale,
+		}
 		const inside =
 			rect.x >= view.x &&
 			rect.y >= view.y &&
@@ -1485,7 +1592,10 @@ export class CanvasController {
 	showRect(rect) {
 		const view = visibleRect(this.state.viewport, this.state.size)
 		if (rect.w > view.w || rect.h > view.h)
-			setViewport(this.store, fitBounds(rect, this.state.size, { padding: 72, maxScale: 1 }))
+			setViewport(
+				this.store,
+				fitBounds(rect, this.state.size, { padding: BAR_ROOM, maxScale: 1 }),
+			)
 		else this.revealRect(rect)
 	}
 
@@ -1500,6 +1610,7 @@ export class CanvasController {
 		)
 		if (!this.store.addObjects([object], { label: `Add ${preset.label.toLowerCase()}` }))
 			return null
+		this.state.tool = "select"
 		this.state.recentPresets = pushRecentPreset(this.state.recentPresets, preset.key)
 		this.state.hintFrame = null
 		this.revealRect(rect)
@@ -1524,6 +1635,7 @@ export class CanvasController {
 			z: this.store.nextZ(),
 		})
 		if (!this.store.addObjects([object], { label: "Add icon" })) return null
+		this.state.tool = "select"
 		this.revealRect(rect)
 		return object
 	}
@@ -1539,6 +1651,7 @@ export class CanvasController {
 			point,
 			HIT_TOLERANCE_PX / this.state.viewport.scale,
 		)
+		// Words already typed for a comment placed elsewhere come along to the new place.
 		this.state.commentDraft = hit
 			? { anchor_type: "shape", shape_id: hit.id }
 			: { anchor_type: "point", x: Math.round(point.x), y: Math.round(point.y) }
@@ -1634,6 +1747,19 @@ export class CanvasController {
 			this.state.editingCell = null
 			// On a frame (its name or border) this edits the name; it never makes a card.
 			this.state.editingId = hit.id
+			return
+		}
+		// The empty inside of a section: this is what picks it. With Shift it is added, or taken away.
+		const section = this.sectionAt(point)
+		if (section) {
+			const members = expandToGroups(this.store.objects.value, [section.id])
+			const base = event.shiftKey ? this.state.selection : []
+			const had = members.every((id) => base.includes(id))
+			this.store.select(
+				had
+					? base.filter((id) => !members.includes(id))
+					: [...new Set([...base, ...members])],
+			)
 			return
 		}
 		// Double-clicking empty canvas does nothing: every shape is added on purpose, from the bar.

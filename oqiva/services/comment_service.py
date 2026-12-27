@@ -337,7 +337,8 @@ def set_resolved(actor: str, comment: str, resolved: bool) -> dict:
 			"resolved_on": None,
 		}
 	)
-	frappe.db.set_value(COMMENT_DOCTYPE, row.name, values)
+	# Resolving is not an edit of the comment, so its modified time (shown as "edited") stays.
+	frappe.db.set_value(COMMENT_DOCTYPE, row.name, values, update_modified=False)
 	_push(row.board, "resolve", row.name)
 	return {"name": row.name, "resolved": bool(resolved)}
 

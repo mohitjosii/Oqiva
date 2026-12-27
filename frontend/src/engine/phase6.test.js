@@ -6,13 +6,7 @@ import { CanvasController } from "./interaction/controller"
 import { commandFor } from "./interaction/keymap"
 import { runCommand } from "./interaction/commands"
 import { availableSections } from "./interaction/palette"
-import {
-	freeSpotNear,
-	libraryPlacement,
-	placementFor,
-	rectsOverlap,
-	snapRect,
-} from "./interaction/placement"
+import { freeSpotNear, libraryPlacement, placementFor, rectsOverlap } from "./interaction/placement"
 import { createFrame, createIcon, createNote, createObject, inkFor } from "./model/factories"
 import { searchEmoji, searchIcons, isEmoji } from "./model/icons"
 import {
@@ -163,10 +157,8 @@ describe("placement", () => {
 		expect(dropped).toEqual(box(250, 170))
 	})
 
-	it("snaps the corner to the grid, but not with no grid", () => {
-		expect(snapRect(box(13, 29), 16)).toEqual(box(16, 32))
-		expect(snapRect(box(13, 29), 0)).toEqual(box(13, 29))
-		expect(rectsOverlap(box(0, 0), box(100, 0))).toBe(false) // touching edges are not overlap
+	it("does not count touching edges as overlap", () => {
+		expect(rectsOverlap(box(0, 0), box(100, 0))).toBe(false)
 	})
 })
 
@@ -375,6 +367,85 @@ describe("the tools and the controller", () => {
 		expect([moved.x, moved.y]).toEqual([50, 50])
 		expect(store.getObject("a").x).toBe(150) // it was inside, so it came along
 		expect(store.state.selection).toEqual([frame.id])
+	})
+
+	describe("the empty inside of a section", () => {
+		let frame
+		const click = (x, y, over) => {
+			controller.pointerDown(press(x, y, over))
+			controller.pointerUp(press(x, y, over))
+		}
+		beforeEach(() => {
+			store.clearSelection()
+			frame = createFrame({ x: 0, y: 0, w: 600, h: 500 }, { name: "A", z: store.nextBackZ() })
+			store.addObjects([frame], { select: false })
+		})
+		const twice = (x, y, over) => {
+			click(x, y, over)
+			click(x, y, over)
+			controller.doubleClick(press(x, y, over))
+		}
+		it("is not picked by one click, which clears the selection as on the empty board", () => {
+			store.select(["a"])
+			click(400, 420)
+			expect(store.state.selection).toEqual([])
+		})
+		it("is picked by a double-click, and then a drag moves it", () => {
+			twice(400, 420)
+			expect(store.state.selection).toEqual([frame.id])
+			controller.pointerDown(press(400, 420))
+			controller.pointerMove(press(450, 470, { altKey: true }))
+			controller.pointerUp(press(450, 470))
+			expect(store.getObject(frame.id)).toMatchObject({ x: 50, y: 50 })
+			expect(store.getObject("a").x).toBe(150)
+		})
+		it("still starts a selection box on a drag, which picks what is inside", () => {
+			controller.pointerDown(press(400, 420))
+			controller.pointerMove(press(90, 90))
+			controller.pointerUp(press(90, 90))
+			expect(store.state.selection).toContain("a")
+			expect(store.state.selection).not.toContain(frame.id)
+			expect(store.getObject(frame.id).x).toBe(0)
+		})
+		it("leaves the shapes in it to be picked first, and Shift adds and takes away", () => {
+			const a = store.getObject("a")
+			click(a.x + a.w / 2, a.y + a.h / 2)
+			expect(store.state.selection).toEqual(["a"])
+			twice(400, 420, { shiftKey: true })
+			expect(store.state.selection).toEqual(["a", frame.id])
+			twice(400, 420, { shiftKey: true })
+			expect(store.state.selection).toEqual(["a"])
+		})
+		it("picks the inner one of two, and only the border shows on hover", () => {
+			const inner = createFrame(
+				{ x: 350, y: 380, w: 200, h: 100 },
+				{ name: "B", z: store.nextZ() },
+			)
+			store.addObjects([inner], { select: false })
+			controller.pointerMove(press(400, 420))
+			expect(store.state.hoverSection).toBeNull()
+			controller.pointerMove(press(350, 420))
+			expect(store.state.hoverSection).toBe(inner.id)
+			twice(400, 420)
+			expect(store.state.selection).toEqual([inner.id])
+			controller.pointerMove(press(900, 650))
+			expect(store.state.hoverSection).toBeNull()
+			click(900, 650)
+			expect(store.state.selection).toEqual([])
+		})
+		it("stays picked after a double-click, which adds nothing and opens no editor", () => {
+			const count = store.objects.value.length
+			for (let round = 0; round < 2; round++) {
+				twice(400, 420)
+				expect(store.state.selection).toEqual([frame.id])
+			}
+			expect(store.state.editingId).toBeNull()
+			expect(store.objects.value).toHaveLength(count)
+		})
+		it("is what a right-click there acts on", () => {
+			controller.pickForMenu(press(400, 420))
+			expect(store.state.selection).toEqual([frame.id])
+		})
 	})
 
 	it("places a library shape beside the selected shape, selected and ready to type over", () => {

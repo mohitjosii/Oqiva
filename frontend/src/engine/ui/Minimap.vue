@@ -150,8 +150,8 @@ const up = () => (dragging = false)
 
 <template>
 	<div
-		v-if="state.minimap && world"
-		class="absolute bottom-4 right-4 z-10 hidden overflow-hidden rounded-lg border border-outline-gray-2 bg-surface-white shadow-lg md:block"
+		v-if="state.minimap && world && !state.versionsOpen && !state.commentsOpen"
+		class="absolute bottom-32 right-3 z-10 hidden overflow-hidden rounded-lg border border-outline-gray-2 bg-surface-white shadow-md md:block lg:bottom-[4.5rem]"
 		data-testid="minimap"
 		data-print="hide"
 		@pointerdown.stop

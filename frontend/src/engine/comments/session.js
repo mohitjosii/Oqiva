@@ -51,6 +51,7 @@ export function createComments({
 			const made = await run(() => port.add({ ...draft, content }))
 			if (!made) return false
 			store.state.commentDraft = null
+			store.state.commentText = ""
 			if (made.name) store.state.openThread = made.name
 			return true
 		},

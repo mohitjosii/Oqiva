@@ -286,3 +286,210 @@ class TestBoardLists(IntegrationTestCase):
 			board_service.list_boards(self.w.member, "everything", self.w.workspace)
 		with self.assertRaises(OqivaError):
 			board_service.list_boards(self.w.member, "all")
+
+
+class TestCleanupJobs(IntegrationTestCase):
+	"""The daily purges: one failing item does not stop the rest (B3), and deleted workspaces are
+	hidden at once and removed for good after 30 days (B4)."""
+
+	def setUp(self):
+		super().setUp()
+		self.w = make_world("cj")  # each test may delete the other workspace
+
+	def tearDown(self):
+		# Pictures sit on disk too, which a rollback does not remove.
+		boards = frappe.get_all("Oqiva Board", filters={"workspace": self.w.other_workspace}, pluck="name")
+		for name in frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": "Oqiva Board", "attached_to_name": ["in", boards or [""]]},
+			pluck="name",
+		):
+			frappe.delete_doc("File", name, ignore_permissions=True, force=True)
+		super().tearDown()
+
+	def old_trash(self, title):
+		board = board_service.create_board(self.w.member, self.w.workspace, None, title)["name"]
+		board_service.trash_board(self.w.member, board)
+		frappe.db.set_value("Oqiva Board", board, "trashed_on", add_days(now_datetime(), -40))
+		return board
+
+	def test_one_board_that_cannot_be_deleted_does_not_stop_the_others(self):
+		"""Failure (B3): the broken board is logged and kept; every other expired board still goes."""
+		first, broken, last = (self.old_trash(t) for t in ("First", "Broken", "Last"))
+		real = board_service.delete_board_records
+
+		def delete(board):
+			real(board)
+			if board == broken:
+				raise frappe.ValidationError("disk on fire")
+
+		with (
+			patch.object(frappe.db, "commit"),
+			patch.object(board_service, "delete_board_records", side_effect=delete),
+			patch.object(frappe, "log_error") as logged,
+		):
+			trash_service.purge_expired_trash()
+		self.assertFalse(frappe.db.exists("Oqiva Board", first))
+		self.assertFalse(frappe.db.exists("Oqiva Board", last))
+		self.assertTrue(frappe.db.exists("Oqiva Board", broken))  # rolled back to its savepoint
+		self.assertEqual(logged.call_count, 1)
+
+	def shared_board_in_doomed_workspace(self):
+		"""A board in the outsider's workspace, shared by name with the sharee."""
+		board = board_service.create_board(self.w.outsider, self.w.other_workspace, None, "Doomed plans")[
+			"name"
+		]
+		share_board(board, self.w.sharee, "view")
+		return board
+
+	def test_boards_of_a_deleted_workspace_leave_shared_lists_and_search_at_once(self):
+		"""Success (B4): a board shared by name disappears with its workspace instead of opening a 404."""
+		from oqiva.services import search_service, workspace_service
+
+		board = self.shared_board_in_doomed_workspace()
+		shared = lambda: [b["name"] for b in board_service.list_boards(self.w.sharee, "shared")["boards"]]  # noqa: E731
+		found = lambda: [b.name for b in search_service.query(self.w.sharee, "Doomed")["boards"]]  # noqa: E731
+		self.assertIn(board, shared())
+		self.assertIn(board, found())
+		workspace_service.delete_workspace(self.w.outsider, self.w.other_workspace)
+		self.assertNotIn(board, shared())
+		self.assertNotIn(board, found())
+
+	def test_a_workspace_deleted_over_30_days_ago_is_removed_with_everything_in_it(self):
+		"""Success (B4): boards, versions, pictures, shares, projects, members and invites all go."""
+		from oqiva.services import file_service, version_service, workspace_service
+		from oqiva.tests.test_document import doc, shape
+		from oqiva.tests.test_files import PNG
+
+		board = self.shared_board_in_doomed_workspace()
+		project = project_service.create_project(
+			self.w.outsider, self.w.other_workspace, "Doomed", None, "gray", None
+		)["name"]
+		picture = file_service.upload_image(self.w.outsider, board, PNG)["file"]
+		version_service._insert(board, "Named", doc(shape("a")), 1, 1, 1, self.w.outsider, "Keep")
+		from oqiva.access.guard import service_write
+
+		service_write(
+			frappe.get_doc(
+				{
+					"doctype": "Oqiva Pending Invite",
+					"email": "nobody-yet@oqiva.test",
+					"workspace": self.w.other_workspace,
+					"role": "Member",
+					"invited_by_user": self.w.outsider,
+				}
+			)
+		).insert(ignore_permissions=True)
+		workspace_service.delete_workspace(self.w.outsider, self.w.other_workspace)
+
+		with patch.object(frappe.db, "commit"):
+			trash_service.purge_deleted_workspaces()
+		self.assertTrue(frappe.db.exists("Oqiva Workspace", self.w.other_workspace))  # too recent
+		self.assertTrue(frappe.db.exists("Oqiva Board", board))
+
+		frappe.db.set_value(
+			"Oqiva Workspace", self.w.other_workspace, "deleted_on", add_days(now_datetime(), -31)
+		)
+		with patch.object(frappe.db, "commit"):
+			trash_service.purge_deleted_workspaces()
+		self.assertFalse(frappe.db.exists("Oqiva Workspace", self.w.other_workspace))
+		self.assertFalse(frappe.db.exists("Oqiva Board", board))
+		self.assertFalse(frappe.db.exists("Oqiva Project", project))
+		self.assertFalse(frappe.db.exists("File", picture))
+		self.assertFalse(frappe.db.exists("Oqiva Board Version", {"board": board}))
+		self.assertFalse(frappe.db.exists("DocShare", {"share_doctype": "Oqiva Board", "share_name": board}))
+		self.assertFalse(frappe.db.exists("Oqiva Workspace Member", {"workspace": self.w.other_workspace}))
+		self.assertFalse(frappe.db.exists("Oqiva Pending Invite", {"workspace": self.w.other_workspace}))
+		self.assertTrue(frappe.db.exists("Oqiva Workspace", self.w.workspace))  # a live one is untouched
+
+	def test_a_board_that_will_not_go_does_not_hold_up_other_workspaces(self):
+		world = make_world("wp")
+		for workspace, days in ((world.workspace, -40), (world.other_workspace, -35)):
+			frappe.db.set_value(
+				"Oqiva Workspace",
+				workspace,
+				{"is_deleted": 1, "deleted_on": add_days(now_datetime(), days)},
+			)
+		real = board_service.delete_board_records
+
+		def fail_for_one(board):
+			if board == world.board:
+				raise frappe.ValidationError("stuck")
+			real(board)
+
+		with (
+			patch.object(frappe.db, "commit"),
+			patch.object(board_service, "delete_board_records", side_effect=fail_for_one),
+		):
+			trash_service.purge_deleted_workspaces()
+		self.assertTrue(frappe.db.exists("Oqiva Workspace", world.workspace))
+		self.assertFalse(frappe.db.exists("Oqiva Workspace", world.other_workspace))
+
+	def test_the_workspace_purge_runs_daily(self):
+		self.assertIn(
+			"oqiva.services.trash_service.purge_deleted_workspaces",
+			frappe.get_hooks("scheduler_events")["daily"],
+		)
+
+
+class TestRecentAndProjectLists(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.w = make_world("rp")
+
+	def test_recent_is_not_crowded_out_by_boards_of_other_workspaces(self):
+		"""Success (B7): boards opened later in another workspace do not use up Recent's rows."""
+		from oqiva.tests.utils import share_board as share
+
+		here = self.w.board
+		board_service.open_board(self.w.member, here)
+		frappe.db.set_value(
+			"Oqiva Board View",
+			{"board": here, "user": self.w.member},
+			"last_opened_on",
+			add_days(now_datetime(), -2),
+		)
+		elsewhere = board_service.create_board(self.w.outsider, self.w.other_workspace, None, "Elsewhere")[
+			"name"
+		]
+		share(elsewhere, self.w.member, "view")
+		board_service.open_board(self.w.member, elsewhere)
+		with patch.object(board_service, "USER_ROWS_SCANNED", 1):
+			recent = board_service.list_boards(self.w.member, "recent", self.w.workspace)["boards"]
+		self.assertEqual([b["name"] for b in recent], [here])
+
+	def test_projects_can_be_listed_with_archived_ones_and_from_trash(self):
+		"""Success: archived projects carry ``archived``; trashed ones are listed for the Trash view."""
+		live = self.w.project
+		shelved = project_service.create_project(
+			self.w.admin, self.w.workspace, "Shelved", None, "gray", None
+		)
+		project_service.set_archived(self.w.admin, shelved["name"], True)
+		binned = project_service.create_project(self.w.admin, self.w.workspace, "Binned", None, "gray", None)
+		board_service.create_board(self.w.member, self.w.workspace, binned["name"], "In the bin")
+		project_service.trash_project(self.w.admin, binned["name"])
+
+		names = lambda rows: [r["name"] for r in rows]  # noqa: E731
+		default = project_service.list_projects(self.w.member, self.w.workspace)
+		self.assertEqual(names(default), [live])
+		self.assertFalse(default[0]["archived"])
+		with_archived = {
+			r["name"]: r for r in project_service.list_projects(self.w.member, self.w.workspace, True)
+		}
+		self.assertEqual(set(with_archived), {live, shelved["name"]})
+		self.assertTrue(with_archived[shelved["name"]]["archived"])
+		self.assertIsNotNone(with_archived[shelved["name"]]["archived_on"])
+
+		trashed = project_service.list_projects(self.w.member, self.w.workspace, trashed=True)
+		self.assertEqual(names(trashed), [binned["name"]])
+		self.assertTrue(trashed[0]["trashed"])
+		self.assertEqual(trashed[0]["board_count"], 1)
+		self.assertFalse(trashed[0]["can_restore"])  # Members see Trash; Admins restore
+		self.assertTrue(
+			project_service.list_projects(self.w.admin, self.w.workspace, trashed=True)[0]["can_restore"]
+		)
+		with self.assertRaises(frappe.PermissionError):
+			project_service.list_projects(self.w.guest, self.w.workspace, trashed=True)
+		project_service.restore_project(self.w.admin, binned["name"])
+		self.assertEqual(project_service.list_projects(self.w.member, self.w.workspace, trashed=True), [])

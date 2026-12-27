@@ -65,7 +65,7 @@ const swap = (type) => run({ name: "fl.swap", type })
 <template>
 	<div
 		v-if="visible && chart && editable"
-		class="absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-20rem)] -translate-x-1/2 items-center gap-0.5 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 text-sm shadow-lg"
+		class="absolute left-1/2 top-[4.5rem] z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 overflow-x-auto md:max-w-[calc(100%-6rem)] [&>*]:shrink-0 items-center gap-0.5 rounded-xl border border-outline-gray-2 bg-surface-white p-1.5 text-sm shadow-lg"
 		role="toolbar"
 		aria-label="Flowchart options"
 		data-testid="flowchart-bar"
@@ -258,6 +258,17 @@ const swap = (type) => run({ name: "fl.swap", type })
 				@click="run({ name: 'fl.numbered' })"
 			>
 				<span class="lucide-list-ordered block h-[18px] w-[18px]" aria-hidden="true" />
+			</button>
+			<button
+				v-if="nodes.length"
+				type="button"
+				class="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-gray-7 hover:bg-surface-gray-2"
+				title="Duplicate (Ctrl+D)"
+				aria-label="Duplicate"
+				data-testid="fl-duplicate"
+				@click="store.duplicate(state.selection)"
+			>
+				<span class="lucide-copy-plus block h-[18px] w-[18px]" aria-hidden="true" />
 			</button>
 			<button
 				type="button"
